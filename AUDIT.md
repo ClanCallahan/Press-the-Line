@@ -30,70 +30,29 @@ Each finding carries:
 
 ### Verification status at a glance
 
-The entries below were checked in a dedicated pass. **Six claims from the first
-draft of this register did not survive it** and are recorded in
-[§7 Dissolved](#7-dissolved-checked-and-withdrawn) rather than deleted, so the
-same wrong conclusion is not re-derived later.
+Two passes so far. **Eleven claims from earlier drafts did not survive them** and
+are recorded in [§7 Dissolved](#7-dissolved-checked-and-withdrawn) rather than
+deleted, so the same wrong conclusion is not re-derived.
+
+The second pass (2026-12-24) withdrew four of the seven S1 entries and confirmed
+a fifth as intentional. Read §7 first: its closing note names the single mistake
+that produced four of those five, and it is a mistake that is easy to repeat
+when reading a 17,000-line file by grep.
+
+Treat a `CONFIRMED` status as "the mechanism was traced", not "the bug was
+observed in play". Nothing in this register has been reproduced in a running
+game.
 
 ---
 
 ## 1. S1 — breaks play
 
-### 1.1 A won city defence permanently absorbs the garrison into the field army
-**CONFIRMED.** `ancient-map.html`
-Anchors: `return !e.garrison;` (**1 match** — the only garrison strip in the
-file) and `if (_formReport && _formReport.blue && _defPlayerArmyIdx >= 0`
+> **Revised 2026-12-24** after a second verification pass and owner review. This
+> section went from seven entries to three: three were withdrawn outright (§7),
+> one was confirmed intentional (§2.11), and one was downgraded (§3.11). Read §7
+> before re-deriving anything that used to be here.
 
-A city defence injects garrison formations into the player's army as
-`{ id: null, garrison: true }` (anchor: `combinedXp[sub].push({ id: null`). The
-**defence-loss** branch strips them afterwards with `return !e.garrison;`. The
-**defence-win** branch applies the blue formation report and never strips.
-
-*Failure:* station an army in a city, let the enemy attack it, win. Every
-garrison formation — 18 of them at the default tier — stays in that army for the
-rest of the campaign, free, and marches wherever the army goes. Repeatable on
-every successful defence.
-
-*Fix shape:* lift the `!e.garrison` filter out of the loss branch into a helper
-both branches call after `applyFormationReport`.
-
-### 1.2 Formations with `id: null` can never die
-**CONFIRMED.** `ancient-map.html`
-Anchor: `return !e.id || !deadIds[e.id];` (**2 matches** — both copies of the
-casualty filter)
-
-The casualty filter keeps a formation when `!e.id` is true. `id: null` is
-falsy, so a null-id formation survives every battle regardless of what the
-report says. The preceding line, `if (!r.survived) { if (r.id) deadIds[r.id] = true; return; }`,
-does not even record it as dead.
-
-Two producers of null-id formations exist:
-- `splitArmyTroops` — anchor: `moved.push({ id:null, xp:0, kills:0` — so **every
-  detachment the player forms is immortal**;
-- the garrison injection in §1.1.
-
-A second consequence: `byId[e.id] = e` collapses every null-id entry onto the
-key `"null"`, so kills and XP from the report land on one arbitrary formation.
-
-*Fix shape:* assign real ids in `splitArmyTroops` (`nextArmyUid`-style), and
-make the filter treat a missing id as dead-eligible rather than immune.
-
-### 1.3 Uprisings are hard-coded to Persian cities, so playing Persia inverts them
-**CONFIRMED.** `ancient-map.html`
-Anchor: `if (factionLookup[key] !== 'P') return;`
-
-`rollUprisings` iterates `factionLookup`, which records **native** faction, and
-skips everything that is not `'P'`. `UPRISING_EXEMPT` is four Persian capitals.
-
-*Failure:* as Greece the mechanic works as documented — Persian cities revolt,
-to the player's benefit. As **Persia** the player's own cities revolt and the
-Greek enemy's never do. The same code is a bonus in one playthrough and a
-one-sided penalty in the other.
-
-*Fix shape:* key the roll on current ownership (the enemy's held cities), not on
-native faction.
-
-### 1.4 `lastBattleResult` is decided by substring-matching DOM text
+### 1.1 `lastBattleResult` is decided by substring-matching DOM text
 **CONFIRMED.** `line-battle.html`
 Anchor: `verdictText.includes('victorious')`
 
@@ -106,22 +65,27 @@ producers are the two literals `'You are victorious!'` and
 before the word — and the battle silently reports the opposite result to the
 campaign. No error, no log.
 
-*Fix shape:* set a boolean when the verdict is chosen, and have `dismissResults`
+*Fix shape:* set a boolean when the verdict is chosen and have `dismissResults`
 read that.
 
-### 1.5 Lost cities keep paying
-**CONFIRMED.** `ancient-map.html`
+### 1.2 Lost cities keep paying
+**CONFIRMED (re-verified).** `ancient-map.html`
 Anchor: `function getEmpireStats`
 
 The player's city list is built from natives + `capturedCities` and filtered
-against `neutralCities` — but **not** against `lostCities` / `lostCitiesOnLoad`.
+against `neutralCities` — but **not** against `lostCitiesOnLoad`, which is the
+live array of cities lost to the enemy (pushed on city loss, on defence loss,
+and on the AI capture path).
 
 *Failure:* a native city captured by the enemy keeps contributing population,
-income, arms production and city count indefinitely. Other code (anchor:
-`in revolt — not yours until reclaimed`) does treat lost cities as not-owned, so
-this is an inconsistency rather than a design choice.
+income, arms production and city count indefinitely. Two other sites (anchors
+`lost to enemy` and `lost to player`) do treat lost cities as not-owned, so this
+is an inconsistency rather than a design choice.
 
-### 1.6 Script injection through an imported save
+*Fix shape:* add a `lostCitiesOnLoad` filter alongside the existing
+`neutralCities` one.
+
+### 1.3 Script injection through an imported save
 **CONFIRMED.** `line-battle.html` → `ancient-map.html`
 Anchors: `const newName = (document.getElementById('erase-newname')` and
 `'<div class="pname '+cls+'">'+displayName+'</div>'`
@@ -131,11 +95,10 @@ Complete chain:
    name and its history.
 2. Both are stored unescaped in `erasedCities`, a *persistent* campaign key, so
    they go into saves and into exported save files.
-3. The map interpolates them into `innerHTML` at **five** sites
-   (`pname` / `psub` blocks in the city popup, the dev-tool editor, and the
-   city-attack panel) with no escaping — even though the map *has* an `esc()`
-   helper (anchor: `function esc(s)`, with only 8 call sites, none of them
-   these).
+3. The map interpolates them into `innerHTML` at **five** sites (`pname` /
+   `psub` blocks in the city popup, the dev-tool editor, and the city-attack
+   panel) with no escaping — even though the map *has* an `esc()` helper
+   (anchor: `function esc(s)`, with only 8 call sites, none of them these).
 4. `ptlImportSave` validates only that `meta.data.playerSide` exists (anchor:
    `sanity check it's a PtL save`). Everything else in the file is trusted.
 
@@ -145,25 +108,6 @@ yourself is harmless; receiving it is not.
 
 *Fix shape:* escape at the five render sites (the helper already exists), and
 treat imported `erasedCities` text as untrusted on the way in.
-
-### 1.7 The player can never start a road battle
-**CONFIRMED.** `ancient-map.html`
-Anchors: `paMoving` (**2 matches** — the assignment and its use) and
-`function startArmyMove(armyIdx` (**1 match** — definition, no callers)
-
-Two parallel movement systems exist. The live player path
-(`startArmyMoveToCity`, `startArmyAttackMarch`, `startArmyMerge`, the levy
-muster) sets `moving` / `moveWpIdx` / `moveSegProg`. The other, using
-`moveAction` / `moveSegIdx` / `moveFrac`, has exactly one entry point,
-`startArmyMove`, **which nothing calls**; only the AI sets `moveAction`, on its
-own armies.
-
-`checkArmyContact` computes `paMoving = !!(pa.moveAction && pa.movePath)`, which
-is therefore **always false** for a player army.
-
-*Failure:* a road battle can only ever be triggered by an enemy army marching
-into a *stationary* player army. Marching your army into theirs never makes
-contact. Half the feature is unreachable.
 
 ---
 
@@ -190,30 +134,56 @@ spawns."
 the AI sees zero on both sides. Its order state machine, fallback threshold and
 flank decisions all run on that wrong view.
 
-### 2.2 The AI neither pays salaries nor suffers desertion
-**CONFIRMED.** `ancient-map.html`
-Anchor: `function applyDesertion(f)`
+### 2.2 The AI has no recurring upkeep, so it can never fall into arrears
+**CONFIRMED, scope corrected 2026-12-24.** `ancient-map.html`
+Anchors: `function applyDesertion(f)` and `aiTreasury -= comp.salaryCost`
 
-`applyDesertion` iterates `armies` — the player's array — and never
-`enemyArmies`. There is no `aiSalaryArrears` key anywhere in the repo.
+What the AI *does* have, contrary to the first draft of this entry:
 
-*Failure:* the unpaid-salary desertion model (`CLAUDE.md` §3, "Model 2") applies
-to the player alone. The AI's army size is bounded only by gold-at-recruitment,
-never by upkeep.
+- **Starvation attrition works.** A full parallel implementation exists for enemy
+  armies at the same rate as the player's — anchor
+  `ea.attritionAccum = (ea.attritionAccum || 0) + etotal * 0.25 / FULL_ORBIT_FRAMES`,
+  driven by `_enemySupplyCache`. A starving AI army sheds formations exactly as a
+  starving player army does.
+- **It pays a salary cost at recruitment** — `aiTreasury -= comp.salaryCost`.
 
-### 2.3 AI mercenary hiring is uncapped and runs first
-**CONFIRMED.** `ancient-map.html`
+What it lacks is a **recurring annual salary bill**. The player is charged on
+every year tick; shortfalls accumulate as `salaryArrears`; sustained arrears fire
+the unpaid-salary desertion model the code calls "Model 2". The AI pays once at
+recruitment and never again, so there is no arrears state for desertion to key
+on — which is why `applyDesertion` iterates `armies` alone and no
+`aiSalaryArrears` key exists anywhere. Tax rate is likewise player-only.
+
+*Effect:* AI army size is bounded by gold-at-recruitment, never by upkeep.
+Starvation is the only ongoing drain on it.
+
+*Design intent (owner, 2026-12-24):* the AI **should** carry upkeep and be
+subject to desertion. A gap to close, not an intended handicap.
+
+### 2.3 AI mercenary hiring has no budget fraction
+**CONFIRMED, magnitude corrected 2026-12-24.** `ancient-map.html`
 Anchor: `function aiHireMercenaries(aiState)`
 
 A `while ((sub = nextPick()) !== null)` loop buys the cheapest affordable
-mercenary repeatedly until nothing in the market is affordable. The only bounds
-are market stock and the treasury hitting zero — there is no budget fraction.
-The call site is ordered "before temple gifts" (anchor:
-`fold affordable mercs into AI armies`), so mercenaries get first claim on the
-entire AI treasury every year.
+mercenary repeatedly. The only bounds are market stock and the treasury hitting
+zero — there is no budget fraction and nothing is held back. The call site runs
+"before temple gifts", so mercenaries get first claim each year.
 
-*Failure:* the AI spends its whole treasury on mercenaries annually, starving
-its own recruitment and temple building. Balance, not a crash.
+**The first draft claimed this drains the whole treasury. It does not.** The
+market is rolled at `N = 5 + Math.floor(Math.random() * 11)` — 5 to 15
+formations — weighted toward cheap units (weight = `1 / goldCost`), and the AI
+pays `goldCost * 5` per formation. With unit costs running 1,000 to 25,000 and
+the weighting favouring the low end, clearing a typical market costs roughly
+75,000–110,000 gold: a slice of the treasury, not all of it.
+
+*Effect, accurately stated:* the AI buys the **entire market every year it can
+afford to**, with no discipline about reserving gold for recruitment or temples.
+Market size, not judgement, is the only limiter.
+
+*Design intent (owner, 2026-12-24):* AI mercenary access should be limited.
+Worth deciding whether the cap is a budget fraction, a formation count, or
+competition with the player — note the two markets are currently separate
+(`mercMarket` vs `aiMercMarket`), so the sides never bid against each other.
 
 ### 2.4 The levy warning ignores the arms-threshold tech
 **CONFIRMED.** `ancient-map.html`
@@ -286,8 +256,20 @@ Anchor: `var _ngS = (GARRISON_BY_MAPTYPE`
 The neutral-city garrison is hard-coded to `saparabara` / `skirmisher` /
 `medianCav`, with a literal `{ melee:10, archer:5, cavalry:3 }` fallback — the
 18 formations. A Persian player therefore assaults their own unit types when
-reclaiming a revolted city. Related to §1.3: the whole revolt subsystem assumes
-a Greek playthrough.
+reclaiming a revolted city. Follows from the design decision at §2.11, and is
+equally intended.
+
+### 2.11 Uprisings fire only on Persian cities — BY DESIGN
+**CONFIRMED, intentional (owner, 2026-12-24).** `ancient-map.html`
+Anchor: `if (factionLookup[key] !== 'P') return;`
+
+`rollUprisings` skips every city whose **native** faction is not `'P'`, so as
+Greece the mechanic benefits the player and as Persia it only costs them.
+
+This is deliberate: Persia starts with a far larger empire, and one-sided revolt
+pressure is the counterweight. **Do not "fix" this to be ownership-based.** The
+related hard-coding at §2.10 — revolted cities always defend with Persian unit
+types — follows from the same decision and is equally intended.
 
 ---
 
@@ -349,7 +331,7 @@ Check: `grep -cE 'function esc\(|escapeHtml' line-battle.html` → **0**
 
 The map has `esc()`; the battle has nothing. Every panel the battle builds —
 including `renderBattleBreakdown` and the conquest panels — concatenates strings
-into `innerHTML`. See §1.6 for the reachable consequence.
+into `innerHTML`. See §1.3 for the reachable consequence.
 
 ### 3.6 `samplePath` aliases one object across the whole result
 **CONFIRMED; narrow.** `line-battle.html`
@@ -407,6 +389,52 @@ The map's copy clamps `meta.name` to 20 characters. `index.html`'s deliberate
 mirror has no clamp. `CLAUDE.md` §5 requires the slot key format and meta shape
 to stay identical in both files; this is the one place they have already
 drifted.
+
+### 3.11 A null-id formation would be immortal, if one ever existed
+**CONFIRMED mechanism, DOWNGRADED from S1 on 2026-12-24.** `ancient-map.html`
+Anchor: `return !e.id || !deadIds[e.id];` (**2 matches** — both copies of the
+casualty filter)
+
+The filter keeps a formation when `!e.id` is true, so a null-id entry survives
+every battle report, and `byId[e.id] = e` would collapse all such entries onto
+the key `"null"`. That much is real.
+
+**What the first draft got wrong** was the claim that every player-formed
+detachment is immortal. `splitArmyTroops` moves *real* entries out of the source
+army with `srcArr.splice(...)`; its `while (moved.length < nMove) moved.push({ id:null, ... })`
+padding only fires when `troops[sub]` exceeds `xp[sub].length` — a desync between
+the count and the array. `applyFormationReport` keeps the two in step
+(`army.troops[sub] = army.xp[sub].length`), so no reachable producer was found.
+
+*Why it stays on the list:* it is a latent trap, not a live bug. Any future path
+that increments `troops` without pushing to `xp` mints an immortal formation
+silently, and the filter will not complain. Making a missing id dead-eligible
+costs one clause.
+
+### 3.12 `paMoving` is dead, so the player cannot initiate contact with a halted army
+**CONFIRMED, severely narrowed on 2026-12-24.** `ancient-map.html`
+Anchors: `paMoving` (**2 matches**) and `function startArmyMove(armyIdx`
+(**1 match** — definition, no callers)
+
+`checkArmyContact` computes `paMoving = !!(pa.moveAction && pa.movePath)`, and
+nothing ever sets `moveAction` on a player army — the only entry point that
+would, `startArmyMove`, has no callers. So `paMoving` is permanently false.
+
+**The first draft concluded road battles never fire for the player. That is
+wrong**, and the gate is why:
+
+```js
+if (!paMoving && !eaMoving) continue;   // at least one must be marching
+```
+
+Either side marching satisfies it, and the proximity test that follows is on
+positions, not on who is moving. Since AI armies are almost always under a move
+order, marching into one triggers contact normally — as it does in play.
+
+*What actually remains:* the single case of a player army marching into a
+**genuinely halted** enemy army, which cannot trigger. Plus `startArmyMove` and
+the whole `moveAction` / `moveSegIdx` / `moveFrac` movement path as dead code on
+the player side.
 
 ---
 
@@ -540,7 +568,7 @@ makes a wrong comment actively dangerous, not cosmetic.
 - `test-popdraw.js` and `scan_harness.js` claimed as validation
   — **CONFIRMED**: neither file exists.
 - "this automatically removes dead formations (both player-owned formations by
-  id and garrison formations by id:null)" — **CONFIRMED FALSE**; see §1.2. The
+  id and garrison formations by id:null)" — **CONFIRMED FALSE**; see §3.11. The
   filter never removes null-id entries. The loss branch is correct only because
   a second filter strips them by `e.garrison`.
 - `"y=1360"` (H is now 4800); `startGame` (×3); "Five temples per empire"; the
@@ -570,30 +598,51 @@ verification**. Kept so the same wrong conclusion is not re-derived.
 | `toggleFollowGeneral` clearing `isFollowing` on team B is a bug | **HARMLESS** — `isFollowing` is set true at exactly one site, gated on `s.team === 'A'`. The other three assignments are defensive `= false` clears. Clearing it on B is a no-op. |
 | Duplicate `CITY_COORDS` keys are a defect | **HARMLESS** — both duplicate pairs carry identical values. Downgraded to S4; see §4.5. |
 | The `textures.remove` no-ops leak GPU memory | **WRONG** (a sharpening attempted during this pass, then withdrawn) — `bakeTiled` registers every tile in `_terrainObjects`, which is destroyed on the next `drawTerrain`. The calls are vestigial but leak nothing. |
-| `checkArmyContact` "tests the wrong movement field" | **UNDERSTATED, now §1.7** — checking it showed the whole `moveAction` movement system is unreachable for player armies, which is a stronger and more specific finding. |
+
+**Second pass, 2026-12-24 — owner review plus a follow-up check.** These were S1
+entries in the committed register:
+
+| Claim | Verdict |
+|---|---|
+| A won city defence permanently absorbs the garrison into the field army | **WRONG** — two independent reasons. The handoff copy is sliced (`combinedXp[sub] = pa.xp[sub].slice()`), so garrison entries never enter `armies[idx].xp`; and `applyFormationReport` **only updates and culls existing entries, it never adds**, so a garrison entry in the blue report finds no match in `byId` and is dropped. The loss branch's `!e.garrison` strip guards a path that does not exist, which is why the win branch lacking it costs nothing. The error was inferring a bug from the strip's asymmetry without checking whether anything could put garrison entries in the army at all. |
+| Every player-formed detachment is immortal | **OVERSTATED, now §3.11** — `splitArmyTroops` moves real entries with `splice`; the `id:null` padding fires only on a `troops` / `xp` length desync, and no reachable producer of such a desync was found. The filter's behaviour is real; the claimed trigger was not. |
+| The player can never start a road battle | **WRONG, now §3.12** — the gate is `if (!paMoving && !eaMoving) continue`, an OR. `paMoving` is indeed always false, but a marching *enemy* army satisfies the gate and the proximity test is on positions, so contact fires in normal play. Reading `paMoving` without reading the condition it feeds produced the error. |
+| Uprisings firing only on `'P'` cities is a faction-asymmetry bug | **BY DESIGN, now §2.11** — confirmed intentional: Persia's much larger starting empire is balanced by one-sided revolt pressure. |
+| The AI suffers no desertion and spends its whole treasury on mercenaries | **PARTLY WRONG, now §2.2 / §2.3** — starvation attrition *does* apply to AI armies through a full parallel implementation, and the AI pays a salary cost at recruitment; the real gap is recurring upkeep. The mercenary market is 5–15 formations a year weighted toward cheap units, so clearing it costs roughly 75–110k, not the treasury. |
+
+**Lesson for later passes.** Four of these five came from the same mistake:
+reading one half of a condition, one branch of a pair, or one producer of a
+value, and inferring the whole mechanism. The check that would have caught every
+one of them is the same — *trace the data in, not just the code at the site*: ask
+what actually writes the field, and whether anything can put the value there.
 
 ---
 
 ## 8. Suggested audit order
 
 The codebase is too large to audit on every axis at once. Ordered by the
-evidence in the code itself:
+evidence in the code itself, and revised after the 2026-12-24 pass thinned the
+S1 tier to three.
 
 1. **The handoff** (`CLAUDE.md` §5). Almost every historical bug recorded in the
-   comments is a handoff bug, and §1.4 lives here. Cheap to check, highest
-   consequence.
-2. **Campaign state mutation** — §1.1, §1.2, §1.5 are all in the battle-return
-   and year-tick blocks, and all three produce wrong persistent state that a
-   save then preserves.
-3. **Faction symmetry** — §1.3 and §2.10 suggest the Persian playthrough was
-   never audited. Worth a dedicated pass: grep for `'P'`, `'persia'` and
-   `ENEMY_FACTION` comparisons and ask of each whether it means "native faction"
-   or "the enemy".
+   source comments is a handoff bug, and §1.1 lives here. Cheap to check,
+   highest consequence per byte changed.
+2. **Escaping** — §1.3 is the only finding with an outside delivery mechanism
+   (a shared save file). Five call sites, a helper that already exists, no
+   gameplay risk.
+3. **Economy bookkeeping** — §1.2 (lost cities keep paying) and the AI-upkeep
+   gap at §2.2, which the owner has confirmed is a gap to close rather than a
+   handicap. Both are year-tick / empire-panel work and share a verification
+   scenario: lose a city, then watch the empire panel and the AI's army size
+   over several years.
 4. **Combat correctness** — §2.1 first, since it governs the AI's whole view of
    the battle, then the class-inconsistent engagement distance and the two
    damage paths that bypass `applyDamage` (`CLAUDE.md` §6).
 5. **Performance** — §5.2 is the highest-impact single fix; §5.1 is the biggest
    structural one.
+
+**Not an audit axis: faction symmetry.** The Persian-side asymmetries (§2.11,
+§2.10) are a confirmed design choice. Do not sweep for them.
 
 Two instruments already in the game beat adding print statements: the gold `#s`
 button (per-class Dealt / Taken / DPS / Hit%) and the `D` key (five debug
@@ -602,4 +651,5 @@ two standing suspicions). `CLAUDE.md` §9 has the details.
 
 Before claiming a finding is fixed, say what was actually verified. A
 grep-verified edit is not a played-through battle, and the two failure modes are
-different.
+different. And before trusting a finding, trace what writes the data — §7 shows
+that is where this register has gone wrong every time.

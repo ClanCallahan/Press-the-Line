@@ -693,16 +693,23 @@ file keeps the per-session context cost down.
 
 `AUDIT.md` groups findings by severity (S1 breaks play → S4 cleanup), marks each
 `CONFIRMED` / `UNVERIFIED` / `HARMLESS`, and locates every one with a **grep
-anchor** rather than a line number, since line numbers drift. It also records the
-claims that were checked and withdrawn, so a wrong conclusion is not
-re-derived.
+anchor** rather than a line number, since line numbers drift.
 
-The S1 findings, for orientation:
+**Read its §7 before acting on any entry.** Eleven claims from earlier drafts
+were withdrawn under verification, and §7 names the recurring mistake behind
+them: reading one half of a condition, one branch of a pair, or one producer of
+a value, and inferring the whole mechanism. In a file this size the fix is to
+*trace the data in, not just the code at the site* — ask what actually writes the
+field before concluding anything about who reads it.
 
-1. A won city defence permanently absorbs the garrison into the field army.
-2. Formations with `id: null` — every player-formed detachment — can never die.
-3. Uprisings are hard-coded to Persian cities, so playing Persia inverts them.
-4. `lastBattleResult` is decided by substring-matching DOM text.
-5. Lost cities keep paying population, income and arms.
-6. Script injection through an imported save file.
-7. The player can never start a road battle (`paMoving` is always false).
+The three surviving S1 findings:
+
+1. `lastBattleResult` is decided by substring-matching DOM text, so rewording the
+   results panel flips campaign outcomes.
+2. Lost cities keep paying — `getEmpireStats` never filters `lostCitiesOnLoad`.
+3. Script injection through an imported save, via unescaped city names from the
+   conquest panel.
+
+Two Persian-side asymmetries (one-sided uprisings, Persian neutral-city
+garrisons) are **confirmed design choices**, not defects — they balance Persia's
+much larger starting empire. `AUDIT.md` §2.11 has the detail. Do not "fix" them.
