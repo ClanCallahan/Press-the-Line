@@ -11,7 +11,7 @@ directory with any static file server) and it runs.
 > This document was written from a complete line-by-line read of all four files.
 > It is meant to steer an audit, so it records not only how the game is built but
 > where it is fragile: duplicated sources of truth, dead code, stale comments, and
-> defects found while reading. Section **§10 Audit register** is that list.
+> defects found while reading. The defect list itself is in **`AUDIT.md`**.
 > Everything marked *(verified)* was checked with grep at the time of writing;
 > line numbers drift, the facts should not.
 
@@ -687,153 +687,22 @@ text-selection suppression. Don't strip these as redundant.
 
 ## 10. Audit register
 
-Findings from the full read, grouped by kind. Nothing here has been fixed.
-Items marked *(verified)* were confirmed by grep.
+The defect inventory lives in **[`AUDIT.md`](AUDIT.md)**, not here — it is
+reference material rather than working instructions, and keeping it out of this
+file keeps the per-session context cost down.
 
-### Correctness — campaign layer
+`AUDIT.md` groups findings by severity (S1 breaks play → S4 cleanup), marks each
+`CONFIRMED` / `UNVERIFIED` / `HARMLESS`, and locates every one with a **grep
+anchor** rather than a line number, since line numbers drift. It also records the
+claims that were checked and withdrawn, so a wrong conclusion is not
+re-derived.
 
-- **Lost cities still pay.** `getEmpireStats` builds the player's city list from
-  natives + `capturedCities` and filters out `neutralCities` — but **not
-  `lostCities` / `lostCitiesOnLoad`** *(verified)*. A native city captured by the
-  enemy keeps contributing population, income, arms and city count. Other code
-  (e.g. ~l.1410) does treat lost cities as not-player-owned, so this is an
-  inconsistency, not a design choice.
-- **`aiUpdateMomentum` can never see a battle result** *(verified)*.
-  `lastBattleResult` is read at ~l.1170 and `removeItem`'d at ~l.1270, both
-  during init; `aiUpdateMomentum` reads it at ~l.10002 on the year tick, by which
-  time it is always null. AI momentum therefore never responds to battles.
-- **`checkArmyContact` tests a field player armies never carry** *(verified)*.
-  There are two parallel movement systems. The live player path —
-  `startArmyMoveToCity` (~l.2821), `startArmyAttackMarch` (~l.2849),
-  `startArmyMerge` (~l.2880) and the levy muster — sets
-  `moving` / `moveWpIdx` / `moveSegProg` / `moveCityKeys`. The other, using
-  `moveAction` / `moveSegIdx` / `moveFrac`, has one entry point,
-  `startArmyMove` (~l.4896), **which is never called** *(verified)*; only the AI
-  sets `moveAction`, on its own armies. `checkArmyContact` computes
-  `paMoving = !!(pa.moveAction && pa.movePath)`, so **`paMoving` is always false**
-  and a road battle can only ever be triggered by an enemy army marching into a
-  stationary player army — never by the player marching into the enemy.
-- **Defence-win blue report nested inside the enemy-index guard**, and garrison
-  formations are never stripped on a defence win.
-- **Formations with `id: null` are immortal** — they survive every culling pass.
-- **Split armies are created without a `uid`.**
-- **Three disagreeing population formulas** and **five replenish
-  implementations** (one of which is dead, below).
-- **Duplicate `CITY_COORDS` keys.**
-- **Default divergences between files**: `advancedArms` defaults to `'0'` in one
-  place and `'30000'` in another; `treasury` defaults to `'100000'` in
-  `line-battle.html` and the map's return block but 350,000 for Greece at game
-  start.
-- **AI is exempt from desertion**, and AI mercenary hiring has **no spend cap**.
-- Mercenaries can be healed above their cap; `ARMS_POP_THRESHOLD` is hard-coded
-  alongside the tech-driven `fx.armsPopThreshold`; `getTechEffects` relies on a
-  hoisting guard; `gameEndedOutcome` is saved into snapshots; `burnTemple` is
-  free, instant and unconfirmed; only `'P'` cities revolt; neutral cities always
-  defend as Persia with an 18-formation literal fallback; capital-tier garrisons
-  are smaller than `'massive'`.
-- `ptlImportSave`'s name clamp diverges from the map's.
+The S1 findings, for orientation:
 
-### Correctness — battle layer
-
-- **`lastBattleResult` is decided by reading the DOM.** `dismissResults()` sets
-  win/loss by substring-matching the verdict text:
-  `verdictText.includes('victorious') || includes('Enemy army retreated')`.
-  Rewording the results panel silently flips campaign outcomes. **The single most
-  dangerous coupling in the handoff.**
-- **Cavalry and archers use centre distance where melee uses OBB edge
-  distance** (see §6) — the known fix was never applied.
-- **`_applyBoltDamage` and `_applyShoutPushes` bypass the main damage and
-  movement paths** (see §6).
-- **`aiOverrideXp` is never written** *(verified — its only occurrence in
-  `ancient-map.html` is inside `_PTL_SAVE_DENY`)*, so the battle's merge-XP
-  branch that reads it is dead.
-- `samplePath` fills with `Array(n).fill({x,y})`, so every element aliases one
-  object.
-- The general's deployment preview passes `(w, h)` where melee, archer and
-  `revealLines` all pass `(h, w)`.
-- Three non-matching separation implementations, plus `allies.some(...)` full
-  scans inside `moveUnit`.
-- Pass-2 Y-sort assumes world axes; `safePos`'s worst case is unbounded;
-  `makeTrees`' `attempts` is never decremented; `VARIANT_VISUAL` diverges from
-  `hasBowSub`/`hasJavelinSub`.
-- `_aiComputeBattleState` falls back to `s.dmg`, which `createUnit` never sets,
-  so a subtype-less (sandbox) unit contributes zero strength to the AI's view.
-- `_assignSlots` clamps surplus troops with `min(i, slots.length-1)`, so every
-  extra unit shares the last slot.
-- `clearDrawing`'s reset branch nulls `noMansLandGraphics` without destroying it
-  (leak), and is a third place every per-battle global must be reset.
-- `toggleFollowGeneral` snapshots the follow set at toggle time but clears
-  `isFollowing` on **every** soldier, team B included.
-
-### Dead code and dead data *(all verified)*
-
-- **The battle-side replenish panel is unreachable.** `showLbReplenishPanel`
-  occurs exactly once in the repo — its own definition — so
-  `#replenish-panel-lb`, `lbReplenishYes/No` and the four `conqueredCityRep*`
-  keys are never written, yet `ancient-map.html` still reads and consumes them
-  (~l.1297–1320) and all four sit in `_PTL_SAVE_DENY`.
-- **`VARIANT_ICON`** — declared, never read, ~28 lines.
-- `highGround` is only ever `'rear'` or `'none'`, so the mid/top/bottom branches
-  (~30 lines) are unreachable; `basin.at` is never `'TL'`.
-- Every renderer draws a top-band mountain range that the city proxy then drops
-  (~175 lines of drawing).
-- Five renderers `push(null)` into `_terrainObjects`; `const W2 = W, H2 = H` is
-  vestigial.
-- The three `textures.remove('terrain_baked'|'terrain_geo'|'terrain_city')` calls
-  are no-ops, because the proxy ignores `generateTexture`'s key.
-- `_drawGenCircle`, `_aiInitFlanking` and `revealBlueLines` are deliberate
-  no-ops (nothing sets `_isBlue` any more).
-- `drawTimerInterval` / `drawSecondsLeft = 30` survive a removed timer;
-  `startDrawTimer` no longer times anything.
-- The same per-class troop summation is written twice, 60 lines apart, in
-  `getAIFormations` and `startDrawTimer`.
-- `updateHUD` computes `bAlive`/`rAlive` and never uses them.
-- Map-side: `_crestSVG`, `AI_CONSOLIDATE_NODES`, `AI_TEMPLE_GIFT_WEIGHTS`,
-  `royalRoadCityKeys`, `_tutShowSardisBrief`, `#btn-confirm`, `MOUNTAINS`,
-  `_drawSpearGfx`'s `frontShift`, the intro's prologue CSS.
-- 14 effect types are supported but only 6 are reachable; `demoralize` and the
-  Arsenal are fully wired yet unreachable; the map's coach marks are disabled by
-  an unconditional `return`.
-
-### Stale comments
-
-`"y=1360"` (H is now 4800); `startGame` (×3); "Five temples per empire";
-`test-popdraw.js` and `scan_harness.js` (neither exists); the flood "deferred";
-`BAR_PERIOD_MS = 2 s` vs the constant 4000; bar opacity "~0.85/~0.95" vs the
-code's 0.40; "Three interactions" listing two; "badges in a row above the troop"
-(offset is 0); the shockwave "front passed this frame"; `WLEN 10/20` vs 22/40;
-`generateAIPlacement`'s "mountain bands are y<0.15H and y>0.85H" immediately
-contradicted by "mountains gone — use the full height"; `_aiUpdateOrder`'s
-promise that high armor lowers the fallback threshold (only the damage term is
-implemented); the btut header's "B2–B8 land in following increments" (they
-landed); `geoBlockedAt` treating river bands as impassable while
-`geoImpassableWaterAt`'s comment calls rivers "crossable".
-
-### Performance
-
-- **~10 full O(n) passes over `soldiers` per frame**, on top of the spatial grid
-  that exists to avoid exactly that: the grid rebuild, three `allies.some` scans
-  inside `moveUnit` per unit, `flushDamageTickers`, `updateGlobalOrderState`,
-  `_syncTroopBadges` (which also runs `Object.keys(s._fxBadges)` per living
-  soldier), `_updateTerrainFx`, `_applyShoutPushes`, `_advanceMoveGroupPaths`,
-  `updateShockwaves` (per wave), `updateAggrOutlines`, plus `assignMeleeTargets`
-  every 3rd frame and `_aiComputeBattleState` every 30th. **The single biggest
-  structural performance finding in the battle layer.**
-- `drainCorpseStamps` uses `Array.prototype.shift()` (O(n) per call).
-- The campaign layer runs its simulation per-frame with no delta time, and writes
-  `orbitAngle` to sessionStorage every frame.
-- `tickEnemyAI` throttles on frame count, not elapsed time, so the AI thinks
-  faster on a fast display.
-
-### Security / robustness
-
-- **`line-battle.html` has no HTML-escaping helper at all** *(verified)*, yet
-  `renderBattleBreakdown` and the conquest panels build HTML by string
-  concatenation from player-supplied city names. `ancient-map.html` has `esc()`.
-- The map's tutorial is coupled to `onclick` attribute strings and calls
-  `removeAttribute('onclick')`, destroying handlers.
-- `window.attackFromArmy` stages handoff keys on mode entry, not on commit.
-- `index.html`'s SVG contains a literal U+2212 minus sign.
-- iOS Safari ITP can evict `localStorage` after 7 days, taking saves with it.
-- Google satellite tiles are scraped with no API key and the attribution hidden —
-  a licensing exposure, not a bug.
+1. A won city defence permanently absorbs the garrison into the field army.
+2. Formations with `id: null` — every player-formed detachment — can never die.
+3. Uprisings are hard-coded to Persian cities, so playing Persia inverts them.
+4. `lastBattleResult` is decided by substring-matching DOM text.
+5. Lost cities keep paying population, income and arms.
+6. Script injection through an imported save file.
+7. The player can never start a road battle (`paMoving` is always false).
