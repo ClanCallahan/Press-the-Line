@@ -433,7 +433,7 @@ every `sessionStorage.setItem` in the file)*:
 | `replenishCityOverride` | `endBattle` | which city replenishes |
 | `conquestAction` / `conquestNewName` / `conquestHistory` | conquest panel | capture choice |
 | `conquestGoldPayout` / `conquestArmsReward` | conquest panel | rewards |
-| `conqueredCityRepName/Cost/Arms/Gold` | **dead** | see §10 |
+| `conqueredCityRepName/Cost/Arms/Gold` | **dead** | see `AUDIT.md` §4.1 |
 | `battleHandoffSnap` | init IIFE | bfcache rehydration |
 
 **`conquestHistory` is transient, not persistent** *(verified)*: the map reads it
@@ -459,7 +459,7 @@ Rules that hold across the whole protocol:
 4. A new transient key must be added to `_PTL_SAVE_DENY` in `ancient-map.html`,
    or it will be baked into saves and resurrect a phantom battle on load.
 5. **`lastBattleResult` is derived by substring-matching the verdict text in the
-   DOM** — see §10. Treat the results-panel copy as load-bearing.
+   DOM** — see `AUDIT.md` §1.4. Treat the results-panel copy as load-bearing.
 
 ### Save system
 
