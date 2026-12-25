@@ -458,8 +458,10 @@ Rules that hold across the whole protocol:
    **first**.
 4. A new transient key must be added to `_PTL_SAVE_DENY` in `ancient-map.html`,
    or it will be baked into saves and resurrect a phantom battle on load.
-5. **`lastBattleResult` is derived by substring-matching the verdict text in the
-   DOM** — see `AUDIT.md` §1.4. Treat the results-panel copy as load-bearing.
+5. **`lastBattleResult` comes from `_battlePlayerWon`**, a flag `endBattle` sets
+   from its own `winner` argument. It used to be re-derived by substring-matching
+   the verdict text in the DOM, which made the results-panel copy load-bearing;
+   fixed 2026-12-25 (`AUDIT.md` §1.1). Keep the decision at the producer.
 
 ### Save system
 
@@ -622,6 +624,37 @@ rout rule "when strength falls below half *and* the enemy is punishing you, a
 
 ## 9. Workflow rules
 
+**Line endings are unstable in the working tree, and tooling lies about them.**
+The repository stores **pure LF** for every file (`.gitattributes` has
+`* text=auto`, and `core.autocrlf=true` here), so a commit is unaffected by what
+is on disk. The *working copy* is a different matter: git writes CRLF whenever it
+checks a file out, while a file written by any other tool keeps whatever that tool
+wrote. The two big files can therefore disagree with each other, and **a file can
+flip mid-session** — a `git stash` round-trip rewrote `ancient-map.html` from LF
+to CRLF during the 2026-12-25 pass, invalidating a note in this very section that
+had asserted a fixed per-file convention.
+
+Consequences for a scripted edit, which is the only sane way to touch a 900 KB
+file:
+
+- A multi-line search string built with `\n` **silently fails to match** a CRLF
+  copy. Build the separator from the file you are about to edit, or match
+  line-by-line.
+- A replacement built with `\n` written into a CRLF file leaves mixed endings.
+- Git Bash's `cat -A`, `awk` and `grep` all strip `\r` here and will confidently
+  report a CRLF file as LF. Count the bytes instead, right before you edit:
+
+```bash
+perl -ne 'END { print "CRLF: $c\n" } $c++ if /\r\n/' <file>
+```
+
+- A script that mixes byte-mode I/O with `\x{...}` escapes re-encodes the entire
+  file as latin-1 and corrupts every non-ASCII character in it — which the box-
+  drawing banner comments are full of. Keep inserted text ASCII, or write the
+  UTF-8 bytes literally. `git diff --stat` catches this instantly: a two-line
+  change that reports a thousand modified lines has mangled the encoding, and
+  `git checkout --` is the fix.
+
 **Editing.** These are ~900 KB single files; never rewrite one wholesale and
 never reformat. Make surgical, targeted edits against exact existing text. Locate
 work with `grep -n` on the banner comments (`═══` for major sections, `──` for
@@ -647,18 +680,41 @@ it. A new persistent campaign key needs nothing — `sessionStorage.clear()` and
 the snapshot walk both handle it automatically. Never write an unprefixed
 localStorage key.
 
-**Verifying.** There are no tests and no build, so the check is running it: open
-`index.html`, or serve the folder statically.
+**Verifying.** There are no tests and no build, so the check is running it — and
+it *is* worth running. Serve the folder statically:
 
 ```bash
 python -m http.server 8000
 ```
 
-`file://` works too — there is no fetch, no module loading, and no service
-worker — but a static server is closer to how it ships. Exercise the path you
-touched end to end: title → intro → map → launch a battle → return, since almost
-every bug in this codebase is a handoff bug. The map's dev tools (Reset Tutorial,
-Unlock Troops, city/road editors) exist to make that loop fast.
+`file://` mostly works — no fetch, no module loading, no service worker — but
+**the CDN dependencies may not load from a `file://` origin**, and without Leaflet
+the map's init throws before any of its own code runs, so a `file://` check can
+silently prove nothing. Serve over HTTP. If neither Python nor Node is on the
+machine — and on the author's, **neither is** — a twenty-line PowerShell
+`System.Net.HttpListener` script serves the folder well enough; bind it to
+`127.0.0.1` on a spare port and point the browser there.
+
+Driving the page from a browser's console is the fastest way to test a handoff
+change without playing to it: seed `sessionStorage`, navigate to
+`ancient-map.html` or `line-battle.html` directly, then read state back. Both
+layers keep their top-level `let`/`var` in script scope, so a bare identifier
+(`_battlePlayerWon`, `erasedCities`) is readable from the console, and
+`function`-declared globals like `_exitToMap` can be stubbed to intercept a
+navigation. The install guard only fires in a standalone launch, so a plain tab
+needs nothing but `playerSide` in `sessionStorage`.
+
+For a security or injection finding, **reproduce before fixing and again after**:
+stash the fix, confirm the payload fires, restore it, confirm it does not. The
+difference between that and a grep-verified edit is the difference between
+knowing and guessing. `git stash push <file>` / `git stash pop` is the cheap way
+to flip between the two states — just re-check line endings afterwards, because
+the round-trip rewrites them.
+
+Where a change is not isolated to one mechanism, exercise the path end to end:
+title → intro → map → launch a battle → return, since almost every bug in this
+codebase is a handoff bug. The map's dev tools (Reset Tutorial, Unlock Troops,
+city/road editors) exist to make that loop fast.
 
 Two instruments already in the game are worth using instead of adding print
 statements:
@@ -695,20 +751,27 @@ file keeps the per-session context cost down.
 `CONFIRMED` / `UNVERIFIED` / `HARMLESS`, and locates every one with a **grep
 anchor** rather than a line number, since line numbers drift.
 
-**Read its §7 before acting on any entry.** Eleven claims from earlier drafts
+**Read its §7 before acting on any entry.** Twelve claims from earlier drafts
 were withdrawn under verification, and §7 names the recurring mistake behind
 them: reading one half of a condition, one branch of a pair, or one producer of
 a value, and inferring the whole mechanism. In a file this size the fix is to
 *trace the data in, not just the code at the site* — ask what actually writes the
-field before concluding anything about who reads it.
+field before concluding anything about who reads it. Its corollary, learned from
+an entry that was wrong twice: **the absence of a key is not evidence that the
+behaviour is absent.**
 
-The three surviving S1 findings:
+S1 status:
 
-1. `lastBattleResult` is decided by substring-matching DOM text, so rewording the
-   results panel flips campaign outcomes.
-2. Lost cities keep paying — `getEmpireStats` never filters `lostCitiesOnLoad`.
-3. Script injection through an imported save, via unescaped city names from the
-   conquest panel.
+1. ~~`lastBattleResult` decided by DOM text~~ — **fixed 2026-12-25** (§1.1).
+2. **Open:** lost cities keep paying — `getEmpireStats` never filters
+   `lostCitiesOnLoad`.
+3. ~~Script injection through an imported save~~ — **fixed 2026-12-25** (§1.3),
+   after being reproduced as a live exploit. `erasedCities` text is stripped of
+   `<` and `>` at the map's parse choke point; do not undo that in favour of
+   per-site escaping, and remember that several consumers use `textContent`.
+
+The two AI-economy gaps the owner has confirmed as gaps rather than handicaps
+(§2.2 arrears, §2.12 spending-chain order) are the next economy work.
 
 Two Persian-side asymmetries (one-sided uprisings, Persian neutral-city
 garrisons) are **confirmed design choices**, not defects — they balance Persia's

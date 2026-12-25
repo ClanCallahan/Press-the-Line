@@ -30,18 +30,25 @@ Each finding carries:
 
 ### Verification status at a glance
 
-Two passes so far. **Eleven claims from earlier drafts did not survive them** and
-are recorded in [§7 Dissolved](#7-dissolved-checked-and-withdrawn) rather than
+Three passes so far. **Twelve claims from earlier drafts did not survive them**
+and are recorded in [§7 Dissolved](#7-dissolved-checked-and-withdrawn) rather than
 deleted, so the same wrong conclusion is not re-derived.
 
-The second pass (2026-12-24) withdrew four of the seven S1 entries and confirmed
-a fifth as intentional. Read §7 first: its closing note names the single mistake
-that produced four of those five, and it is a mistake that is easy to repeat
-when reading a 17,000-line file by grep.
+- **Pass 2 (2026-12-24)** withdrew four of the seven S1 entries and confirmed a
+  fifth as intentional. Read §7 first: its closing note names the single mistake
+  that produced four of those five, and it is easy to repeat when reading a
+  17,000-line file by grep.
+- **Pass 3 (2026-12-25)** was the first to *run the game*. Two S1 entries (§1.1,
+  §1.3) were fixed and verified in a browser, §1.3 having first been reproduced
+  as a live exploit. §2.2 was corrected for the second time, in the same
+  over-claiming direction as before. Two findings were added that reading could
+  not have produced: §2.12 (the AI spending chain, traced end to end at the
+  owner's request) and §4.6 (found in the console, not the source).
 
-Treat a `CONFIRMED` status as "the mechanism was traced", not "the bug was
-observed in play". Nothing in this register has been reproduced in a running
-game.
+**Status vocabulary.** `CONFIRMED` means "the mechanism was traced in the
+source" — not "observed in play". `FIXED` means the change is committed *and*
+exercised in a running browser, with what was exercised stated in the entry.
+Where an entry says neither, assume it has not been run.
 
 ---
 
@@ -53,8 +60,8 @@ game.
 > before re-deriving anything that used to be here.
 
 ### 1.1 `lastBattleResult` is decided by substring-matching DOM text
-**CONFIRMED.** `line-battle.html`
-Anchor: `verdictText.includes('victorious')`
+**FIXED 2026-12-25.** `line-battle.html`
+Anchor: `let _battlePlayerWon = null;`
 
 `dismissResults()` reads `#results-verdict`'s `textContent` and decides the
 campaign outcome by matching `'victorious'` or `'Enemy army retreated'`. The
@@ -67,6 +74,13 @@ campaign. No error, no log.
 
 *Fix shape:* set a boolean when the verdict is chosen and have `dismissResults`
 read that.
+
+**Fix applied.** `endBattle` now records its own `winner` argument into a
+module-scope `_battlePlayerWon`, and `dismissResults` reads that, falling back to
+the DOM read only if the flag is still `null`. *Verified in a browser* on a local
+static server: with the panel copy deliberately reworded, a win still writes
+`lastBattleResult = 'win'` and a loss still writes `'loss'`, across all four
+verdict paths (`normal` win, `normal` loss, `rout-red`, `rout-blue`).
 
 ### 1.2 Lost cities keep paying
 **CONFIRMED (re-verified).** `ancient-map.html`
@@ -86,7 +100,7 @@ is an inconsistency rather than a design choice.
 `neutralCities` one.
 
 ### 1.3 Script injection through an imported save
-**CONFIRMED.** `line-battle.html` → `ancient-map.html`
+**FIXED 2026-12-25 — and reproduced first.** `line-battle.html` → `ancient-map.html`
 Anchors: `const newName = (document.getElementById('erase-newname')` and
 `'<div class="pname '+cls+'">'+displayName+'</div>'`
 
@@ -108,8 +122,25 @@ yourself is harmless; receiving it is not.
 
 *Fix shape:* escape at the five render sites (the helper already exists), and
 treat imported `erasedCities` text as untrusted on the way in.
+*Reproduced.* Seeding `erasedCities` with
+`{newName: '<img src=x onerror="window.__PWNED=1">Neo-Sardis'}` and loading the
+map set `window.__PWNED = 1` **on page load, with no interaction at all** — the
+zoom-invariant city label is rendered eagerly, so the popup never has to be
+opened. The original entry understated this by describing it as popup-triggered.
 
----
+**Fix applied.** Escaping at the render sites was rejected: the count was wrong
+(the name reaches eight-plus interpolation sites through `cityDisplayName`, not
+five), and several consumers use `textContent`, which would then display the
+entities literally. Instead `<` and `>` are stripped at the single choke point
+every reader passes through — the `erasedCities` parse at map init — with the
+cleaned object written back to `sessionStorage` so a payload that arrived in an
+imported save is not carried into the next save. The conquest write site, which
+runs after that parse, is sanitized too. Without `<`, no tag can be formed, so
+the whole class is closed rather than site-by-site.
+
+*Verified in a browser:* same payload, `window.__PWNED` undefined, zero injected
+`<img>` elements, the label rendering the brackets as inert text, and
+`sessionStorage` holding the defanged value afterwards.
 
 ## 2. S2 — silently wrong
 
@@ -134,31 +165,47 @@ spawns."
 the AI sees zero on both sides. Its order state machine, fallback threshold and
 flank decisions all run on that wrong view.
 
-### 2.2 The AI has no recurring upkeep, so it can never fall into arrears
-**CONFIRMED, scope corrected 2026-12-24.** `ancient-map.html`
-Anchors: `function applyDesertion(f)` and `aiTreasury -= comp.salaryCost`
+### 2.2 An AI salary shortfall is forgiven instead of becoming arrears
+**CONFIRMED, scope corrected twice (2026-12-24, 2026-12-25).** `ancient-map.html`
+Anchor: `treasury = Math.max(0, treasury + eco.income - eco.salary);` (**1 match**)
 
-What the AI *does* have, contrary to the first draft of this entry:
+> Two earlier drafts of this entry were wrong in the same direction — each
+> claimed the AI was missing more than it is. The record is kept so the same
+> over-claim is not made a third time. See §7's closing note.
 
-- **Starvation attrition works.** A full parallel implementation exists for enemy
-  armies at the same rate as the player's — anchor
-  `ea.attritionAccum = (ea.attritionAccum || 0) + etotal * 0.25 / FULL_ORBIT_FRAMES`,
-  driven by `_enemySupplyCache`. A starving AI army sheds formations exactly as a
-  starving player army does.
-- **It pays a salary cost at recruitment** — `aiTreasury -= comp.salaryCost`.
+What the AI *does* have:
 
-What it lacks is a **recurring annual salary bill**. The player is charged on
-every year tick; shortfalls accumulate as `salaryArrears`; sustained arrears fire
-the unpaid-salary desertion model the code calls "Model 2". The AI pays once at
-recruitment and never again, so there is no arrears state for desertion to key
-on — which is why `applyDesertion` iterates `armies` alone and no
-`aiSalaryArrears` key exists anywhere. Tax rate is likewise player-only.
+- **Recurring annual salary.** `advanceAiEconomy` runs first on every year tick
+  and charges `eco.salary` from `getAiEconomyStats()`, which walks every enemy
+  army and sums `goldCost × (hpRem/maxHp)` per formation — the same pro-rated,
+  damage-discounted basis as the player's `calcArmySalary`. The second draft's
+  claim that the AI "pays once at recruitment and never again" was **false**.
+- **Starvation attrition**, at the player's rate, via a full parallel
+  implementation — anchor
+  `ea.attritionAccum = (ea.attritionAccum || 0) + etotal * 0.25 / FULL_ORBIT_FRAMES`.
+- **A one-off recruitment charge** on top — `aiTreasury -= comp.salaryCost`.
 
-*Effect:* AI army size is bounded by gold-at-recruitment, never by upkeep.
-Starvation is the only ongoing drain on it.
+What it lacks is narrow and specific: **the shortfall is clamped away.**
+`Math.max(0, treasury + income - salary)` floors the treasury at zero, so an AI
+that cannot pay its army simply has the debt forgiven. The player's treasury is
+allowed to go negative, and that negative balance *is* the arrears state — it
+drives the six-step sequence at the `_priorArrears` anchor: a one-year grace
+period, `unpaid` flags on every formation, `flaggedSalaryBill()` as the
+denominator, and `applyDesertion(f)` draining `hpRem` from flagged formations
+until they fall below one soldier and are pruned.
 
-*Design intent (owner, 2026-12-24):* the AI **should** carry upkeep and be
-subject to desertion. A gap to close, not an intended handicap.
+*Effect:* the AI can field an army it provably cannot afford, indefinitely, with
+no consequence. Starvation remains its only ongoing drain.
+
+*Design intent (owner, 2026-12-24):* the AI gets the player's **full**
+arrears-and-desertion model. Tax-driven desertion does not apply — `AI_TAX_RATE`
+is fixed at 10%, well under any desertion threshold — so this is the arrears half
+only.
+
+*Fix shape:* let `aiTreasury` go negative, mirror the six-step block with an
+`aiSalaryArrears` key and `unpaid` flags on enemy formations, and generalise
+`applyDesertion` / `flaggedSalaryBill` / `setUnpaidFlag` to take an army list
+instead of closing over `armies`.
 
 ### 2.3 AI mercenary hiring has no budget fraction
 **CONFIRMED, magnitude corrected 2026-12-24.** `ancient-map.html`
@@ -180,10 +227,13 @@ the weighting favouring the low end, clearing a typical market costs roughly
 afford to**, with no discipline about reserving gold for recruitment or temples.
 Market size, not judgement, is the only limiter.
 
-*Design intent (owner, 2026-12-24):* AI mercenary access should be limited.
-Worth deciding whether the cap is a budget fraction, a formation count, or
-competition with the player — note the two markets are currently separate
-(`mercMarket` vs `aiMercMarket`), so the sides never bid against each other.
+*Design intent (owner, 2026-12-24):* AI mercenary access should be limited, and
+spending should follow a priority chain: **salaries → arrears → temples →
+recruitment → mercenaries**. §2.12 records how much of that chain exists today.
+
+The code says so itself. The function's own banner reads "No reserved budget"
+and carries a TUNING note proposing the exact fix:
+`var budget = Math.floor(aiTreasury * 0.25);`.
 
 ### 2.4 The levy warning ignores the arms-threshold tech
 **CONFIRMED.** `ancient-map.html`
@@ -270,6 +320,46 @@ This is deliberate: Persia starts with a far larger empire, and one-sided revolt
 pressure is the counterweight. **Do not "fix" this to be ownership-based.** The
 related hard-coding at §2.10 — revolted cities always defend with Persian unit
 types — follows from the same decision and is equally intended.
+
+### 2.12 The AI spending priority chain is half-built
+**CONFIRMED 2026-12-25.** `ancient-map.html`
+Anchor: `function aiYearTick()` (**1 match**)
+
+Checked against the intended chain **salaries → arrears → temples → recruitment →
+mercenaries**. `aiYearTick` runs, in order:
+
+| # | Call | Chain position |
+|---|---|---|
+| 1 | `advanceAiEconomy()` | **salaries — correct.** Income in, pro-rated salary out, before anything else spends |
+| 2 | — | **arrears — missing.** The shortfall is clamped to zero; see §2.2 |
+| 3 | `aiReplenishArmies()` | topping up damaged formations, ahead of everything below |
+| 4 | `aiRaiseArmies()` | recruitment |
+| 5 | `aiHireMercenaries()` | mercenaries, **uncapped**; see §2.3 |
+| 6 | `aiConsolidate()` / strike / raid / uprisings | free |
+| 7 | `aiAllocateAndPayTempleGifts()` | **temples — last, not third** |
+
+So two of the five links hold. Salaries genuinely come first, and recruitment
+genuinely precedes mercenaries. The two departures:
+
+- **Arrears are absent entirely** (§2.2).
+- **Temples are last, not third.** `aiAllocateAndPayTempleGifts` is now a one-line
+  wrapper around `aiBuildTemples`, called with the comment "last — spends whatever
+  aiTreasury is left". The only protection is inside `aiBuildTemples`:
+  `if (aiTreasury - bd.cost < AI_TEMPLE_RESERVE) continue;` with
+  `AI_TEMPLE_RESERVE = 30000`. That reserve is pointed the wrong way for the
+  intended chain — it protects *armies from temples*, when the chain wants temples
+  funded *before* armies. Combined with uncapped mercenary buying at step 5,
+  temple research is the residual claimant, which is the opposite of third place.
+
+*Fix shape:* move the `aiBuildTemples()` call above `aiRaiseArmies()`, and replace
+`AI_TEMPLE_RESERVE` with a recruitment floor on the other side of the ledger. Note
+the reserve currently also gates *whether a temple is started at all*, so moving
+the call without re-pointing the reserve would stall temple building outright.
+
+*Also found while tracing this:* `AI_TEMPLE_GIFT_WEIGHTS` and
+`TEMPLE_GIFT_MAX_PER_YEAR`-driven AI allocation are dead — the gift-allocation body
+was replaced by the `aiBuildTemples` call and the weights table is never read
+(§4.2). The banner comment above it still describes the removed behaviour (§6).
 
 ---
 
@@ -511,6 +601,26 @@ Recorded during the read; counts not re-checked.
 values** both times. The later literal silently wins and nothing changes. Tidy
 it when touching the table; it is not a defect.
 
+### 4.6 The title screen's temple pediment never renders
+**CONFIRMED by browser console 2026-12-25.** `index.html`
+Anchor: `<polygon points="0,20 170,` (**1 match**)
+
+Both pediment polygons use **U+2212 MINUS SIGN (−)** where SVG requires
+U+002D HYPHEN-MINUS, so the browser rejects the whole `points` attribute:
+
+```
+Error: <polygon> attribute points: Expected number, "0,20 170,−60 340,20".
+Error: <polygon> attribute points: Expected number, "10,20 170,−48 330,20".
+```
+
+The two triangles that crown the Greek temple in the title art are simply absent,
+and the game logs two console errors on every visit to the title screen. Found by
+loading the page, not by reading it — the character is indistinguishable from a
+hyphen in most editors.
+
+*Fix shape:* two character substitutions. Worth a glance at the result first,
+since nobody has ever seen these shapes drawn.
+
 ---
 
 ## 5. Performance
@@ -610,11 +720,24 @@ entries in the committed register:
 | Uprisings firing only on `'P'` cities is a faction-asymmetry bug | **BY DESIGN, now §2.11** — confirmed intentional: Persia's much larger starting empire is balanced by one-sided revolt pressure. |
 | The AI suffers no desertion and spends its whole treasury on mercenaries | **PARTLY WRONG, now §2.2 / §2.3** — starvation attrition *does* apply to AI armies through a full parallel implementation, and the AI pays a salary cost at recruitment; the real gap is recurring upkeep. The mercenary market is 5–15 formations a year weighted toward cheap units, so clearing it costs roughly 75–110k, not the treasury. |
 
-**Lesson for later passes.** Four of these five came from the same mistake:
+**Third pass, 2026-12-25.** One more, from the entry that has now been wrong twice:
+
+| Claim | Verdict |
+|---|---|
+| The AI "pays once at recruitment and never again" and has no recurring salary bill | **WRONG, corrected in §2.2** — `advanceAiEconomy` charges `eco.salary` on every year tick, summed per enemy formation as `goldCost × (hpRem/maxHp)`: the same pro-rated basis as the player's. The real gap is one clamp, `Math.max(0, treasury + income - salary)`, which forgives a shortfall instead of letting it become arrears. Found by reading `getAiEconomyStats` — the producer of the value — after two drafts had reasoned only from the recruitment-site charge and the absence of an `aiSalaryArrears` key. |
+
+**Lesson for later passes.** Four of the second pass's five came from the same mistake:
 reading one half of a condition, one branch of a pair, or one producer of a
 value, and inferring the whole mechanism. The check that would have caught every
 one of them is the same — *trace the data in, not just the code at the site*: ask
 what actually writes the field, and whether anything can put the value there.
+
+The third pass adds a corollary, since §2.2 survived two passes while wrong:
+**the absence of a key is not evidence that the behaviour is absent.** Both
+earlier drafts leaned on "no `aiSalaryArrears` key exists" to conclude the AI had
+no upkeep at all. The upkeep was there; only the arrears bookkeeping was missing.
+A missing name tells you a *mechanism* is not implemented the way the player's is,
+never that the *effect* does not happen.
 
 ---
 
@@ -624,17 +747,16 @@ The codebase is too large to audit on every axis at once. Ordered by the
 evidence in the code itself, and revised after the 2026-12-24 pass thinned the
 S1 tier to three.
 
-1. **The handoff** (`CLAUDE.md` §5). Almost every historical bug recorded in the
-   source comments is a handoff bug, and §1.1 lives here. Cheap to check,
-   highest consequence per byte changed.
-2. **Escaping** — §1.3 is the only finding with an outside delivery mechanism
-   (a shared save file). Five call sites, a helper that already exists, no
-   gameplay risk.
-3. **Economy bookkeeping** — §1.2 (lost cities keep paying) and the AI-upkeep
-   gap at §2.2, which the owner has confirmed is a gap to close rather than a
-   handicap. Both are year-tick / empire-panel work and share a verification
-   scenario: lose a city, then watch the empire panel and the AI's army size
-   over several years.
+1. ~~**The handoff**~~ — **done 2026-12-25** (§1.1). The flipped-outcome risk is
+   closed; the rest of the handoff contract (`CLAUDE.md` §5) is still unaudited.
+2. ~~**Escaping**~~ — **done 2026-12-25** (§1.3), reproduced then fixed at the
+   ingestion choke point. §3.5 (the battle layer has no escaping helper at all)
+   and §3.10 (the import clamp diverges between the two copies) remain open.
+3. **Economy bookkeeping** — §1.2 (lost cities keep paying), then the AI arrears
+   gap at §2.2 and the spending-chain order at §2.12, both of which the owner has
+   confirmed as gaps to close. Year-tick / empire-panel work sharing one
+   verification scenario: lose a city, then watch the empire panel and the AI's
+   treasury and army size over several year ticks.
 4. **Combat correctness** — §2.1 first, since it governs the AI's whole view of
    the battle, then the class-inconsistent engagement distance and the two
    damage paths that bypass `applyDamage` (`CLAUDE.md` §6).
