@@ -1679,6 +1679,12 @@ const SEP_DT_MAX    = 0.08; // clamp the separation timestep so frame hitches / 
 const SEP_DEADZONE  = 1.5;  // px of overlap below which a pair generates no push (stops compressed-line trembling)
 let gameScene = null, soldiers = [], arrows = [];
 let phase = 'draw', battleStarted = false, battleOver = false;
+// Authoritative battle outcome, set once by endBattle() from its `winner`
+// argument. dismissResults() reads it to write `lastBattleResult` for the map.
+// It used to re-derive the outcome by substring-matching the verdict text in
+// the DOM, which made the results-panel copy load-bearing: rewording
+// "You are victorious!" would have turned every win into a campaign loss.
+let _battlePlayerWon = null;
 // Incremental deploy: army creation is queued and drained a few formations per
 // frame (in update) to avoid one massive allocation spike that crashes mobile.
 var _spawning = false, _spawnQueue = null, _spawnIdx = 0, _spawnFinalize = null;
@@ -10877,6 +10883,7 @@ function endBattle(winner, reason) {
   const blueCas  = blueStart - blueSurv;
   const redCas   = redStart  - redSurv;
   const playerWon = winner === 'BLUE';
+  _battlePlayerWon = playerWon;   // read by dismissResults() - see declaration
 
   // Enemy soldiers (men) the player killed — the same men-basis the casualty
   // breakdown shows ("Lost" column). Drives the defence / road spoils rewards.
@@ -10986,8 +10993,13 @@ function dismissResults() {
   const fromMap   = params.get('from') === 'map' || params.get('defenseMode') === '1';
   const isDefense = params.get('defenseMode') === '1';
   if (fromMap) {
-    const verdictText = document.getElementById('results-verdict').textContent;
-    const playerWon = verdictText.includes('victorious') || verdictText.includes('Enemy army retreated');
+    // endBattle() always runs before the results panel can be dismissed, so
+    // _battlePlayerWon is set by the time we get here. The null guard is
+    // belt-and-braces: fall back to the old DOM read rather than silently
+    // reporting a loss if some future path shows the panel without endBattle().
+    const playerWon = (_battlePlayerWon !== null)
+      ? _battlePlayerWon
+      : document.getElementById('results-verdict').textContent.includes('victorious');
     sessionStorage.setItem('lastBattleResult', playerWon ? 'win' : 'loss');
     if (playerWon && !isDefense && !window._roadBattle) {
       // Offence win vs a city: show conquest choice (capture/enslave/erase);
