@@ -165,9 +165,10 @@ the whole class is closed rather than site-by-site.
 `sessionStorage` holding the defanged value afterwards.
 
 ### 1.4 Loading any save costs a year, because the year latch is memory-only
-**CONFIRMED — REPRODUCED end to end 2026-12-26 (axis 4). New.**
+**FIXED 2026-12-26 — reproduced end to end first, then re-verified after.**
 `ancient-map.html`
-Anchors: `var crossedTop  = false;`, `sessionStorage.setItem('orbitAngle', angle);`,
+Anchors: `var crossedTop  = nearTopAt(angle);` (was `= false;` before the
+fix), `sessionStorage.setItem('orbitAngle', angle);`,
 `if (window.ptlAutoSave) ptlAutoSave();   // autosave at each new-year boundary`.
 
 The campaign clock advances the year when the orbit angle crosses the top:
@@ -237,7 +238,43 @@ closes it; prefer the first two together:
 - **Deny `orbitAngle` from saves.** Cheapest, but it resets the clock phase on
   every load and does not help the battle-return path, which is the same reload.
 
-Guarded by `s1-4-year-double-advance`.
+Guarded by `s1-4-year-double-advance` and `s1-4-year-still-advances`.
+
+**Fix applied — the latch is derived, not stored.** A fourth shape, not one of
+the three above, and strictly better than the first: the restore now reads
+`var crossedTop = nearTopAt(angle)`, where `nearTopAt` is a small helper shared
+with the per-frame test so the two can never drift apart.
+
+*Why deriving is sound.* `orbitAngle` is written **every frame, before** the
+`nearTop` test, and the first in-window frame always fires. So storage can
+never hold an in-window angle whose year is still owed — an in-window angle
+means that crossing has already been counted, and suppressing it is correct.
+
+*Why it beats persisting a flag.* A stored latch would only protect saves
+written **after** the fix; every save already on a player's machine is parked
+in-window and would still cost a year on its next load. Deriving repairs those
+too, and adds no storage key, so nothing needs a `_PTL_SAVE_DENY` row or a
+migration.
+
+*Verified in a browser* on a local static server, through the game's own
+`ptlReadSave` / `ptlRestoreSnapshot`:
+
+| case | before | after |
+|---|---|---|
+| restore the game's own boundary autosave (`mapYear` 489, `orbitAngle` 269.7 — still written in-window, confirmed again) then run time | 489 → **488** in one frame, full report | **489 held** over 4 frames, angle walked 269.7 → 271.3 straight out of the window, no report |
+| seed 269.6 (in-window) and start time | fires immediately | suppressed, year held at 490 |
+| seed 268.9 (**outside** the window) and start time | fires at 269.7 | **unchanged — still fires at 269.7**, report for 489, time auto-paused |
+
+That third row is the one that matters: a latch that suppressed everything
+would also pass the first two. `s1-4-year-still-advances` is the standing guard
+for it, and its `waitFor` deliberately has **no** time-based escape — a runner
+starved of animation frames errors loudly rather than reporting a red FAIL for
+a clock it never let run.
+
+*Not re-run:* a full 900-frame orbit back round to the next crossing. The
+latch's reset arm (`else if (!nearTop) crossedTop = false;`) is untouched by the
+fix and was observed resetting inside the 268.9 trace, but the full
+suppress-then-fire-again cycle was not driven end to end.
 
 ## 2. S2 — silently wrong
 
@@ -1353,10 +1390,11 @@ than a visible defect — which is the reason to fix it cheaply (route the push
 through the same `isBlocked` triple-branch) rather than to leave it.
 
 ### 3.19 The player is taxed on last year's population, the AI on this year's
-**CONFIRMED 2026-12-26 (axis 4). New.** `ancient-map.html`
-Anchors: `var stats    = getEmpireStats();` (once, at the top of
-`onYearAdvance`), `sessionStorage.setItem('cityPopReductions', JSON.stringify(cityPopReductions));`
-(the growth write), `aiYearTick();` (the line after it).
+**FIXED 2026-12-26 — owner's call: both sides post-growth.** `ancient-map.html`
+Anchors: `var stats    = getEmpireStats();` (**3 matches** file-wide; the one
+in `onYearAdvance` now sits *below* the growth block),
+`sessionStorage.setItem('cityPopReductions', JSON.stringify(cityPopReductions));`
+(the growth write), `aiYearTick();`.
 
 The year tick captures `stats = getEmpireStats()` **once at the top** and charges
 the player's income from it — `calcIncome(stats.totalPop, taxRate)` — so the
@@ -1382,6 +1420,38 @@ loop would align the player **up** to the AI and silently raise player income;
 moving `aiYearTick()` above it would align the AI **down**. Either is defensible,
 but they are not equivalent, and the current state is an accident of statement
 order rather than a decision. Pick one deliberately.
+
+**Fix applied — the player aligned up to the AI.** The owner chose post-growth
+for both sides (2026-12-26), so the population-growth block now runs **before**
+`getEmpireStats()` rather than after the economy. One block moved, nothing
+rewritten.
+
+Growth itself is unchanged by the move: it depends only on `taxRate`,
+`capturedCities`, `neutralCities` and `getEffectiveCityPop`, and nothing
+between its old and new positions touches any of them. `aiYearTick` still runs
+after the growth write exactly as before, so the AI's basis did not move — only
+the player's.
+
+One consequential follow-on: the new-year report's `totalPop` was
+`stats.totalPop + _playerPopGrowth`, which would now double-count. It is
+`stats.totalPop` alone, and the comment says why.
+
+*Measured in a browser* (Greece, 499 BCE, default 8% tax), calling
+`window.onYearAdvance()` on a real map page and reading `window.lastYearReport`:
+
+| | |
+|---|---|
+| population before growth | 2,025,917 |
+| growth this year | +21,872 |
+| population after growth | 2,047,789 |
+| income charged **before** the fix (pre-growth basis) | 486,220 |
+| income charged **after** the fix (post-growth basis) | **491,469** |
+| report `totalPop` (not double-counted) | 2,047,789 |
+
++5,249 gold, **+1.08%**, matching the figure predicted from the constants
+above. Guarded by `s3-19-tax-basis`, which recomputes
+`floor(pop * 3 * tax/100)` from the report and asserts the income matches the
+post-growth figure and **not** the pre-growth one.
 
 ### 3.20 Three separate `armies` mutations in the year tick persist on one borrowed write
 **CONFIRMED 2026-12-26 (axis 4). New.** `ancient-map.html`
@@ -1845,10 +1915,10 @@ phases 1 and 2 are done, and §7 is the evidence for that.
 
 | Phase | Work | Exit criterion | State |
 |---|---|---|---|
-| **0** | Verification tooling | A harness exists and runs green | ~~**done 2026-12-25**~~ — `tools/`, now 11 scenarios, 69 checks |
+| **0** | Verification tooling | A harness exists and runs green | ~~**done 2026-12-25**~~ — `tools/`, now 15 scenarios, 85 checks |
 | **1** | Resolve every UNVERIFIED lead. **No fixes.** | No UNVERIFIED entry left in §1–§5 | ~~**done 2026-12-25**~~ — 21 leads plus §3.7 and §3.8 resolved |
-| **2** | Audit the axes never audited | Each axis has entries or is cleared | **in progress** — axes 1 and 2 of 5 done |
-| **3** | Fix, batched by verification scenario | Each batch green in the harness and played once | not started |
+| **2** | Audit the axes never audited | Each axis has entries or is cleared | **in progress** — axes 1-4 of 5 done; axis 5 (the tutorial spine) remains |
+| **3** | Fix, batched by verification scenario | Each batch green in the harness and played once | **started 2026-12-26** — §1.4 and §3.19 pulled forward out of band at the owner's direction; the batches below are untouched |
 | **4** | Fold what was learned back into `CLAUDE.md` | §4–§6 match the audited behaviour | continuous |
 
 ### Phase 1 — closed 2026-12-25
@@ -1882,10 +1952,10 @@ what §7 records. These five have never been exercised end to end:
 2. ~~**The save round trip**~~ — **done 2026-12-26**; see below. Save → export → import → load, including the
    `lostCities` array-to-object migration and `ptlImportSave`'s divergent clamp
    (§3.10).
-3. **Combat correctness** — §2.1 first, since it governs the AI's whole view of
+3. ~~**Combat correctness**~~ — **done 2026-12-26**; see below. §2.1 first, since it governs the AI's whole view of
    the battle, then the class-inconsistent engagement distance and the two damage
    paths that bypass `applyDamage` (`CLAUDE.md` §6).
-4. **The year tick as a whole**, rather than the three economy entries found
+4. ~~**The year tick as a whole**~~ — **done 2026-12-26**; see below. Rather than the three economy entries found
    inside it (§1.2, §2.2, §2.12).
 5. **The tutorial spine** — 11 map steps and 11 battle beats, the most tightly
    coupled subsystem in the repo (`CLAUDE.md` §8).
@@ -2039,6 +2109,28 @@ failed, 7 known-open, 0 errors, 13 scenarios.**
 | Five `lostCities` readers handle both schema forms | **Four of five do** (`CLAUDE.md` said three — corrected). The fifth, in `aiHandleUprisings`, has no `Array.isArray` guard and would silently drop its write, because `JSON.stringify` discards properties set on an array. **Not reachable**: the init pass rewrites storage to the object form before any year tick can run, and the one writer that can emit an array (the conquest branch) runs *earlier in the same handler*. A latent trap like §3.11, not a live bug. |
 
 ### Phase 3 — fix batches
+
+#### First fixes applied, 2026-12-26 — out of band
+
+Two year-tick findings were fixed immediately rather than waiting for a batch,
+at the owner's direction, because §1.4 is a save-integrity defect live on the
+published build and §3.19's direction had just been decided.
+
+| Entry | Change | Verified |
+|---|---|---|
+| **§1.4** | the year-crossing latch is derived from the restored angle instead of defaulting to `false` | in a browser, through the game's own save/load: the game's own boundary autosave no longer costs a year, an in-window restore is suppressed, and an out-of-window crossing **still fires** |
+| **§3.19** | population growth moved above `getEmpireStats()`, so the player is taxed on this year's population like the AI | measured: income 486,220 → 491,469 on the same turn, +1.08%, and the report's `totalPop` no longer double-counts |
+
+Three harness scenarios cover them: `s1-4-year-double-advance` (the re-fire is
+suppressed; its two `known` flags dropped, and the runner reported them NOW
+FIXED), `s1-4-year-still-advances` (**a real crossing still fires** — the
+regression that a careless latch fix would cause) and `s3-19-tax-basis` (income
+recomputed from the report and compared against both bases). Full run after:
+**80 passed, 0 failed, 5 known-open, 0 errors, 15 scenarios.**
+
+**Not played.** Both are verified by driving the real pages in a browser and by
+the harness, not by playing a campaign through several years. The remaining
+year-tick entry, §3.20, is untouched — it is correct today and positional.
 
 Batched by the scenario that verifies them, not by severity, because the check is
 running it:
