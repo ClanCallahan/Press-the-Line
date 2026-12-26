@@ -30,7 +30,8 @@ the game does not reference it. See `tools/README.md` and §9.
 | `ancient-map.html` | 931 KB | 17,818 | **The campaign layer** |
 | `line-battle.html` | 897 KB | 17,794 | **The battle layer** |
 | `icons/` | — | — | `apple-touch-icon.png`, `icon-192.png`, `icon-512.png`, `icon-512-maskable.png` |
-| `tools/` | 44 KB | 741 | **Audit harness** - static server + browser scenario runner. Not part of the game; see `tools/README.md` |
+| `tools/` | 45 KB | 950 | **Audit harness** - static server, browser scenario runner, headless CI runner. Not part of the game; see `tools/README.md` |
+| `.github/` | 2.7 KB | 63 | One Actions workflow: runs the harness on every push |
 | `.gitattributes` | 66 B | — | `* text=auto` |
 
 External dependencies are loaded from CDN, never vendored: Leaflet 1.9.4
@@ -729,6 +730,16 @@ the details. Run it before and after any change to the handoff, the save engine
 or the escaping, and add a scenario for whatever you touched. A run is green only
 when there is no regression: checks that document an open defect are tagged
 `known` and counted separately, so a red run always means something broke.
+
+**CI runs it for you on every push.** `.github/workflows/harness.yml` drives
+`tools/harness.html` headlessly through `tools/ci-harness.mjs` (Node + puppeteer,
+serving the repo itself) and fails the job on any regression, so a pull request
+shows a red check before it is merged. That is the only automated check in the
+repo. Two things follow. First, **the author's machine still has neither Node
+nor Python**, so the CI runner cannot be tested locally at all — a change to it
+is only proven by a run on GitHub. Second, CI is not a substitute for playing
+the game: the harness asserts on storage, the DOM and the global save engine,
+and it has never fought a battle.
 
 Driving a page from the console by hand is still the fastest way to probe a
 one-off: seed `sessionStorage`, navigate to `ancient-map.html` or
