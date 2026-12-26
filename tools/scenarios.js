@@ -430,6 +430,46 @@ var SCENARIOS = [
         expr: 'window.__hurt.ownStrengthFrac < window.__full.ownStrengthFrac', expect: true,
         known: 'AUDIT §2.1(b) - no health weighting; the reading does not move until units die' }
     ]
+  },
+  /* ── AUDIT §1.4 — the year latch does not survive a reload ──────────────────
+     Seeds the orbit angle INSIDE the crossing window (269.4, 270.6), which is
+     exactly where showNewYearReport leaves it: the firing frame writes the
+     in-window angle to orbitAngle, autosaves, then stops time. crossedTop has
+     no storage key, so on the next load the very first running frame re-fires
+     the year.
+
+     waitFor is the only place a scenario can wait, so the ACTION lives there:
+     the first poll starts time, later polls return true once ~1.2s has passed
+     AND the angle has actually moved. That last conjunct matters — if rAF never
+     ticks (a throttled headless frame), waitFor times out and the scenario is
+     reported as an ERROR rather than silently claiming the defect is fixed. */
+  {
+    id: 's1-4-year-double-advance',
+    title: 'A reload with the orbit angle inside the crossing window costs a year',
+    covers: ['AUDIT §1.4', 'CLAUDE.md §3 (the year tick)'],
+    session: { playerSide: 'greece', mapYear: 490, orbitAngle: 269.6 },
+    url: 'ancient-map.html',
+    waitFor: 'typeof map !== "undefined" && typeof window.toggleTime === "function"' +
+             ' && (window.__ytT0 || (window.__ytT0 = (window.toggleTime(), Date.now())))' +
+             ' && (Date.now() - window.__ytT0) > 1200' +
+             ' && parseFloat(sessionStorage.getItem("orbitAngle")) !== 269.6',
+    setup:
+      'if (window.isTimeRunning && window.isTimeRunning()) window.toggleTime();' +
+      'window.__ytYear   = sessionStorage.getItem("mapYear");' +
+      'window.__ytAngle  = parseFloat(sessionStorage.getItem("orbitAngle"));' +
+      'window.__ytReport = window.lastYearReport ? window.lastYearReport.year : null;',
+    checks: [
+      /* Control, inline: 1.2s is ~70 frames at 0.4 deg each, nowhere near a full
+         orbit, so the window is the only way the year could have moved. */
+      { name: 'no full orbit elapsed (so only the window could fire)',
+        expr: 'window.__ytAngle > 269.6 && window.__ytAngle < 330', expect: true },
+      { name: 'the year did not advance from an in-window restored angle',
+        expr: 'window.__ytYear', expect: '490',
+        known: 'AUDIT §1.4 - crossedTop is memory-only, so the restored in-window angle re-fires' },
+      { name: 'no new-year report was generated',
+        expr: 'window.__ytReport', expect: null,
+        known: 'AUDIT §1.4 - the re-fire runs the whole tick, not just mapYear--' }
+    ]
   }
 ];
 

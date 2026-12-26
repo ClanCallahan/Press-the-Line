@@ -158,6 +158,17 @@ a 120 Hz display runs the campaign at double speed. `orbitAngle` is written to
 sessionStorage every frame. The battle layer, by contrast, is fully delta-time
 driven with a clamped timestep.
 
+**The year fires on an angle crossing, and the de-bounce latch is memory-only —
+measured 2026-12-26.** `mapYear--` runs when the orbit angle enters
+`270 ± SPEED*1.5`, de-bounced by a `crossedTop` flag. `orbitAngle` persists;
+**`crossedTop` has no storage key**. Worse, the firing frame writes the
+in-window angle, then `showNewYearReport` autosaves *and stops time* — so every
+save the game takes is parked inside the window, and loading it costs a year
+plus a complete extra tick (economy, `aiYearTick`, XP, uprisings) the moment
+time restarts. Reproduced end to end; `AUDIT.md` §1.4 has the trace and three
+fix options, and `s1-4-year-double-advance` guards it. Anything that reads or
+writes `orbitAngle` must account for the missing latch.
+
 ---
 
 ## 4. `line-battle.html` — battle layer
@@ -856,11 +867,11 @@ file keeps the per-session context cost down. **`AUDIT.md` §8 holds the agreed
 audit plan**: five phases, fixing deliberately deferred to phase 3 until the
 register is trustworthy. **Phases 0 and 1 are done** (the harness in `tools/`,
 and every lead resolved). **Phase 2 is in progress:** of its five axes, 1 (the
-handoff contract), 2 (the save round trip) and 3 (combat correctness) are
-audited — each with its own record in §8 naming what it found and what it
-corrected. **Axes 4 (the year tick) and 5 (the tutorial spine) remain**, plus one
-axis-3 lead left open: melee queues hits into `_hits` while cavalry and the
-general apply damage immediately.
+handoff contract), 2 (the save round trip), 3 (combat correctness) and 4 (the
+year tick) are audited — each with its own record in §8 naming what it found and
+what it corrected. **Axis 5 (the tutorial spine) remains**, plus one axis-3 lead
+left open: melee queues hits into `_hits` while cavalry and the general apply
+damage immediately.
 
 `AUDIT.md` groups findings by severity (S1 breaks play → S4 cleanup), marks each
 `CONFIRMED` / `UNVERIFIED` / `HARMLESS` / `FIXED`, and locates every one with a
@@ -900,6 +911,9 @@ S1 status:
    `<` and `>` at the map's parse choke point; do not undo that in favour of
    per-site escaping, and remember that several consumers use `textContent`.
    Guarded by two harness scenarios, one of them for benign names.
+4. **Open:** loading any save costs a year — the year-crossing latch
+   (`crossedTop`) is memory-only while `orbitAngle` persists, and every
+   autosave is written with the angle inside the crossing window (§1.4).
 
 The owner has settled the AI-economy scope: the AI gets the player's **full
 arrears-and-desertion model** (§2.2), and **temple building stays where it is in

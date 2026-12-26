@@ -164,6 +164,81 @@ the whole class is closed rather than site-by-site.
 `<img>` elements, the label rendering the brackets as inert text, and
 `sessionStorage` holding the defanged value afterwards.
 
+### 1.4 Loading any save costs a year, because the year latch is memory-only
+**CONFIRMED — REPRODUCED end to end 2026-12-26 (axis 4). New.**
+`ancient-map.html`
+Anchors: `var crossedTop  = false;`, `sessionStorage.setItem('orbitAngle', angle);`,
+`if (window.ptlAutoSave) ptlAutoSave();   // autosave at each new-year boundary`.
+
+The campaign clock advances the year when the orbit angle crosses the top:
+
+```js
+angle = (angle + SPEED) % 360;            // SPEED 0.4 deg/frame
+sessionStorage.setItem('orbitAngle', angle);
+var nearTop = Math.abs(angle - TOP_ANGLE) < CROSS_WINDOW;   // 270 +/- 0.6
+if (nearTop && !crossedTop) { crossedTop = true; mapYear--; ... onYearAdvance(); }
+else if (!nearTop) { crossedTop = false; }
+```
+
+`CROSS_WINDOW` is `SPEED * 1.5`, so the window (269.4, 270.6) always contains at
+least one frame and `crossedTop` de-bounces the two or three that land inside.
+Within one page load this is correct. **Across a reload it is not:** `angle` is
+restored from `sessionStorage` (`var angle = parseFloat(sessionStorage.getItem('orbitAngle') || '0')`)
+while **`crossedTop` has no storage key at all** and always initialises `false`.
+
+That alone would be a rare edge case — roughly 1.2° of 360. It is not rare,
+because of what happens on the firing frame itself:
+
+1. The frame writes the **in-window** angle to `orbitAngle` *before* advancing.
+2. `onYearAdvance()` → `showNewYearReport()`, whose **first line** is
+   `ptlAutoSave()`.
+3. `showNewYearReport` then **stops time** (`window.toggleTime()`), so no later
+   frame ever moves the angle out of the window.
+
+So **every autosave the game takes is written with the orbit angle parked inside
+the crossing window**, and `orbitAngle` is *not* in `_PTL_SAVE_DENY` (verified:
+zero matches), so it goes into the slot.
+
+**Measured, using the game's own save/load path** (local HTTP, real
+`ptlReadSave` / `ptlRestoreSnapshot`):
+
+| step | observed |
+|---|---|
+| autosave written by `showNewYearReport` | `mapYear` **489**, `orbitAngle` **"270"** — inside the window; no latch key in the snapshot |
+| restore that save, reload | shows **489 BCE**, correct |
+| press Start Time for **300 ms** (one frame: 270 → 270.4) | **488 BCE**, and a complete `lastYearReport` for 488 |
+| control: same test with `orbitAngle` 100, **2000 ms** (25.6° of orbit) | year unchanged at 490 |
+
+*Failure:* loading a save does not restore the game that was saved. The extra
+`onYearAdvance` is not a bare decrement — it runs the **whole tick**: income,
+salary, the desertion check, temple construction progress, `aiYearTick` (AI
+recruitment, mercenary hiring, temple building, strike and raid armies), the +1
+XP bump on every formation, and an uprising roll. The player loses a year and
+both sides get a free turn, the AI's included.
+
+It also **re-poisons itself**: the second advance fires at 270.4, still inside the
+window, and that frame autosaves again. Measured, a 269.6 start loses a year on
+two consecutive load cycles before the angle walks out at 270.8 — so it is
+self-limiting at two, not infinite, but each cycle is a full free year.
+
+*Why S1 rather than S2.* It is silent, it fires on **every** save load rather
+than in an edge case, it corrupts the campaign timeline monotonically, and it
+hands the AI a complete extra turn each time. Save integrity is the one thing
+`CLAUDE.md` §5 asks the map to guarantee — "the map's init must always be able to
+reconstruct itself from sessionStorage alone".
+
+*Fix shape (not applied — phase 3).* Three independent fixes, any one of which
+closes it; prefer the first two together:
+- **Persist the latch.** Write a `crossedYearAt` (or the boolean) alongside
+  `orbitAngle` so the de-bounce survives a reload. This is the minimal change and
+  the only one that also fixes a mid-window battle return.
+- **Leave the angle outside the window.** After firing, advance `angle` past
+  `TOP_ANGLE + CROSS_WINDOW` before `onYearAdvance()` stops time.
+- **Deny `orbitAngle` from saves.** Cheapest, but it resets the clock phase on
+  every load and does not help the battle-return path, which is the same reload.
+
+Guarded by `s1-4-year-double-advance`.
+
 ## 2. S2 — silently wrong
 
 ### 2.1 The AI's strength view diverges from the canonical metric three ways
@@ -1277,6 +1352,67 @@ permanently stuck. This is a correctness hole with a bounded blast radius rather
 than a visible defect — which is the reason to fix it cheaply (route the push
 through the same `isBlocked` triple-branch) rather than to leave it.
 
+### 3.19 The player is taxed on last year's population, the AI on this year's
+**CONFIRMED 2026-12-26 (axis 4). New.** `ancient-map.html`
+Anchors: `var stats    = getEmpireStats();` (once, at the top of
+`onYearAdvance`), `sessionStorage.setItem('cityPopReductions', JSON.stringify(cityPopReductions));`
+(the growth write), `aiYearTick();` (the line after it).
+
+The year tick captures `stats = getEmpireStats()` **once at the top** and charges
+the player's income from it — `calcIncome(stats.totalPop, taxRate)` — so the
+player is taxed on the population that existed *before* this year's growth. The
+growth loop then writes `cityPopReductions`, and **`aiYearTick()` is the very next
+statement**. `getAiEconomyStats` calls `getEffectiveCityPop(name)` live, so it
+reads the **post-growth** figure.
+
+Same for arms: the player's `totalArmsStored += stats.totalArms` is pre-growth,
+the AI's `armsProduction` is post-growth.
+
+*Magnitude, measured from the constants:* `calcBirthRate` is
+`3 - taxRate * 0.24 + fx.birthRateAdd`, and `birthRateAdd` is permanently 0
+(§2.14). At the default 8% player tax the player forgoes **1.08%** of a year's
+growth in its income base; at the fixed `AI_TAX_RATE = 10` the AI collects on
+**0.6%** it has not yet earned. So the gap is about **1.7%/year of income in the
+AI's favour** at default settings, and it does not compound — each year is
+independently off by one growth step.
+
+*Why it is filed at all, given the size:* the register exists so that nobody
+later "fixes" one side in isolation. Moving `getEmpireStats()` below the growth
+loop would align the player **up** to the AI and silently raise player income;
+moving `aiYearTick()` above it would align the AI **down**. Either is defensible,
+but they are not equivalent, and the current state is an accident of statement
+order rather than a decision. Pick one deliberately.
+
+### 3.20 Three separate `armies` mutations in the year tick persist on one borrowed write
+**CONFIRMED 2026-12-26 (axis 4). New.** `ancient-map.html`
+Anchors: `_desertedSoldiers = applyDesertion(_f);`, `setUnpaidFlag(false);`,
+`armies.forEach(_bumpArmyXp);` followed by
+`sessionStorage.setItem('armies', JSON.stringify(armies));`.
+
+`CLAUDE.md` §5 states the invariant: "the map's init must always be able to
+reconstruct itself from sessionStorage alone — no state may live only in memory
+across a year tick." The tick mutates `armies` in **three** places and **none of
+them writes storage**:
+
+1. `applyDesertion(_f)` drains `hpRem` from flagged formations and removes any
+   reduced below one soldier.
+2. `setUnpaidFlag(false)` then `setUnpaidFlag(true)` rewrites `e.unpaid` on every
+   formation — this is the one-year grace clock.
+3. `_bumpArmyXp` adds +1 XP to every formation.
+
+Only (3) is followed by `sessionStorage.setItem('armies', …)`. The invariant
+holds **only because (3) runs last and writes the whole array**, which also
+happens to flush (1) and (2). Checked for early returns between them: there are
+none, so this is correct today.
+
+*Failure mode if touched:* making the XP bump conditional, moving it, or
+extracting it would silently stop persisting desertion results and the arrears
+flags — the campaign would look right until the next reload, then forget both.
+`enemyArmies` has the same shape and the same single write.
+
+Not a defect as it stands; recorded because the correctness is **positional, not
+structural**, and nothing at any of the three sites says so.
+
 ## 4. S4 — dead code and dead data
 
 All **CONFIRMED** by occurrence count unless noted. The count convention:
@@ -1844,6 +1980,49 @@ failed, 5 known-open, 0 errors, 12 scenarios.**
 **Not done:** the third §6 lead — melee queueing hits into `_hits` while cavalry
 and the general apply damage immediately, making their strikes frame-order
 dependent — is untouched. It belongs with axis 3 and should open the next pass.
+
+#### Axis 4 — the year tick: audited 2026-12-26
+
+Method: read `onYearAdvance` end to end as an **ordered sequence**, list every
+statement's reads and writes, then ask of each pair whether a reader runs before
+or after the writer it depends on — the §2.17 question, applied to all twelve
+steps. Then check the §5 save-safety invariant against every mutation the tick
+makes, and finally **drive the real clock in a running page** instead of reasoning
+about the crossing arithmetic.
+
+The tick's order, for reference: merc markets → read treasury/tax/arms →
+`getEmpireStats()` → income/arrears/desertion/re-flag → temple completion →
+write treasury+arms → population growth → **`aiYearTick()`** → +1 XP and write
+`armies`/`enemyArmies` → panel refresh → `rollUprisings()` → assemble
+`lastYearReport` → `showNewYearReport()`.
+
+**Found:** §1.4 (new, and the most consequential defect the audit has produced):
+the year-crossing latch is memory-only while the orbit angle persists, and
+`showNewYearReport` autosaves on the firing frame and then stops time — so every
+save is parked inside the crossing window and loading one costs a year plus a
+complete extra tick. Reproduced end to end through `ptlReadSave` /
+`ptlRestoreSnapshot`: a save at 489 BCE became 488 BCE after 300 ms of time, with
+a second full report, against a control that ran 2000 ms and 25.6° of orbit with
+no change. §3.19 (new): the player is taxed on pre-growth population and the AI
+on post-growth, worth about 1.7%/year of income at default settings — filed
+despite the size because the two obvious fixes move the economy in opposite
+directions. §3.20 (new): three `armies` mutations in the tick persist only
+because the XP bump happens to write the array last.
+
+**Checked and holding:** temple completion reads `mapYear` *after* the clock has
+decremented and written it, so it completes on the correct year; `rollUprisings`,
+`rollMercMarket`, `rollAiMercMarket` and `saveTempleState` all persist their own
+state; `bumpUnlocked`'s in-memory mutation is covered by the `saveTempleState`
+call in the same guard; the crossing window `SPEED * 1.5` is correctly sized so
+at least one frame always lands inside it, and within a single page load the
+latch de-bounces properly; there are no early returns between the three `armies`
+mutations and their write.
+
+**Guarded:** `s1-4-year-double-advance` seeds an in-window angle, starts the clock
+from inside the poll loop and asserts the year held. Its `waitFor` also requires
+the angle to have actually moved, so a frame-starved runner reports an ERROR
+rather than silently claiming the defect is fixed. Full run after: **70 passed, 0
+failed, 7 known-open, 0 errors, 13 scenarios.**
 
 **Cleared — checked and holding.** Two new harness scenarios pin most of it:
 
