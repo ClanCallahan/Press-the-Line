@@ -991,6 +991,47 @@ so a general would fall through to `ARCHER_HP` 250 against its real
 `if (s.kind === 'general') continue;`, matching `CLAUDE.md` §6's "shouts never
 affect generals". Do not remove that filter without adding the branch.
 
+### 2.20 Follow-general is dead end to end: no control, no flag, no target
+**CONFIRMED — MEASURED in a running battle page 2026-12-26 (axis 5). New.**
+`line-battle.html`
+Anchors: `function toggleFollowGeneral()` (**1 match** — its own definition and
+nothing else), `document.getElementById('btn-follow-gen')` (**3 matches**, no
+markup for the id), `parks below where Follow General used to be`.
+
+The button the feature hung on was removed from the HUD. The comment above the
+`#s` stats button still records it: *"parks below where Follow General used to
+be"*. Nothing replaced the binding, so `toggleFollowGeneral` — which is the
+only writer that can set the flag true — has **no caller anywhere in the file**.
+
+Traced through, every consequence follows mechanically:
+
+| | |
+|---|---|
+| `followingGeneral` | `let followingGeneral = false`, flipped true only inside the dead function; three other sites reset it to false. **Permanently false.** |
+| `s.isFollowing` | **eight** writers. Seven assign `false`; the one that can assign true (`s.isFollowing = isNearGeneral(s)`) is inside the dead function. **Permanently false for every soldier.** |
+| `getFollowTarget(s)` | `if (!s.isFollowing || _cachedGenX < -9000) return null;` — so it **always returns null**, at all **three** live call sites (one per class movement path), every frame. |
+| the other two readers | `if (s.isRouting || s.isFollowing) return false;` and `if (s.kind === 'general' || s.isFollowing) return false;` — the `isFollowing` half of each is dead. |
+| the `followGeneral` coach mark | its guard is `if (!btn || btn.offsetParent === null) return;` with `btn` = `#btn-follow-gen`, so **the tip can never fire**. |
+
+*Failure:* `CLAUDE.md` §4 documents **four** movement-target sources — move order,
+follow-general, formation slot, nearest enemy. Only **three** can ever produce a
+target. And §5 documents **six** coach-mark ids as the only values ever written
+into `ptl.seenTips`; only **five** can be. Two timers (`_scheduleFollowTip` and
+`_scheduleFollowTipFallback`, 4 s and 15 s) are still armed every battle to show
+a tip that returns at its first guard.
+
+*Filed S2 rather than S4* because the dead half is not isolated: `getFollowTarget`
+is still called three times per soldier per frame and the engine still consults
+a target source that cannot produce one — a capability that never applies, which
+is what S2 is for. The handler body itself is intact, so restoring the feature
+is a binding, not a rewrite.
+
+*Measured, not just grepped.* `s-follow-general-dead` loads a real battle page
+and finds `document.getElementById('btn-follow-gen')` **null** while
+`toggleFollowGeneral` and `getFollowTarget` are both still `function` and
+`followingGeneral` is `false`. Its first check is tagged `known`, so restoring
+the button reports NOW FIXED.
+
 ## 3. S3 — fragile
 
 ### 3.1 The defence-win blue report is nested inside the enemy-index guard
@@ -1483,6 +1524,99 @@ flags — the campaign would look right until the next reload, then forget both.
 Not a defect as it stands; recorded because the correctness is **positional, not
 structural**, and nothing at any of the three sites says so.
 
+### 3.21 `TUT_STEPS` has eleven steps; the dispatcher has ten cases
+**CONFIRMED 2026-12-26 (axis 5). New.** `ancient-map.html`
+Anchors: `function tutGoToStep(id)`, `case 'post-battle':   tutPostBattle();   return;`,
+`ptlSet('tutorialStep', 'battle-sardis');`
+
+`tutGoToStep`'s switch covers `intro-popup`, `raise-army`,
+`merge-with-miletus`, `advance-time-merge`, `attack-sardis`,
+`advance-time-sardis`, `post-battle`, `set-tax`, `build-temples` and `closing`.
+**`battle-sardis` has no case**, so it lands in `default:`, which calls
+`tutGateDisengage()`, sets `tutorialActive = false` and closes the modal — it
+parks the walkthrough while leaving the pointer where it is.
+
+*Not reachable today*, by two separate accidents. `battle-sardis` is never set
+through `tutAdvance()` (which is what would dispatch it); the `doCityAttack`
+wrapper writes it directly and the page then navigates to the battle. And the
+one place that dispatches a restored step, `tutMaybeStart`, special-cases it:
+`if (step === 'battle-sardis' && tutorialAwaitingBattle === true)` jumps
+straight to `post-battle`.
+
+*Failure mode if touched:* every other forward transition in the spine is a
+`tutAdvance()` call — there are six of them, each with a `// → next-step`
+comment. Making `advance-time-sardis` consistent with its siblings would set
+`battle-sardis` and dispatch it, which **silently deactivates the tutorial**
+instead of entering the battle chapter. Nothing at either site says the step is
+deliberately undispatched. Guarded in part by `s-tutorial-spine`, which pins
+the step list and its index.
+
+### 3.22 The beats' three monkey-patches depend on `function`-declaration scoping
+**CONFIRMED 2026-12-26 (axis 5). New.** `line-battle.html`
+Anchors: `_btut_origSkirmish = window.toggleSkirmishOrder;`,
+`_btut_origFireShout = window.fireShout;`,
+`_btut_origConfirmAbility = window.confirmAbilitySelection;`
+
+The guided battle tutorial detects three player actions by wrapping the
+function that performs them, reaching across the two script blocks through
+`window`. All three targets are `function` **declarations**
+(`function toggleSkirmishOrder()` l.15732, `function fireShout(team)` l.12827,
+`function confirmAbilitySelection()` l.2300), which is the only reason
+`window.X` resolves — a classic script's `function` declarations become window
+properties, its `let`/`const` do not.
+
+*Failure:* `line-battle.html` is the modern-dialect file — `const`, `let`, arrow
+functions throughout. Converting any of these three to
+`const toggleSkirmishOrder = () => {...}`, the obvious tidy-up, makes
+`window.toggleSkirmishOrder` **`undefined`**. The patch then stores `undefined`
+as the original and assigns a *new* window property that nothing calls, so the
+real function still runs, `done()` never fires, and the beat waits forever.
+**The tutorial hangs on that beat with no error and no log**, and the three
+beats affected (`skirmish`, `shout`, `confirmAbility`) sit at positions 5, 4
+and 5-of-5 in their sequences, so the hang is mid-walkthrough.
+
+The same applies to the map's four wrappers (`doCityAttack`, `placeTempleAt`,
+`openGodsPanel`, `startTemplePlacement`), but those are assigned as
+`window.X = function` already, so they are explicit about it. These three are
+not, and nothing next to the declarations says they are load-bearing.
+
+### 3.23 The battle beats' play order is written over the array literal
+**CONFIRMED 2026-12-26 (axis 5). New.** `line-battle.html`
+Anchors: `var _order = ['moveGeneral','genCircle','genFocus','shout','skirmish',`,
+`_BTUT_BEATS.length = 0; Array.prototype.push.apply(_BTUT_BEATS, _seq);`
+
+`_BTUT_BEATS` is declared in one order and then **rewritten in place** by an
+IIFE 230 lines later, from a hard-coded id list. The source order is not the
+play order; the play order is `moveGeneral, genCircle, genFocus, shout,
+skirmish, armyCharge, stamina, attack, attackStop, moveFormInfo, release`.
+
+The eleven ids in `_order` do currently match the eleven beats exactly
+(verified). *Failure mode:* a typo or a rename makes
+`_order.map(id => _by[id])` yield `undefined`, which `.filter(Boolean)` drops,
+and the next line — `keep any unlisted beats` — appends the orphan to the
+**tail**. So a mistyped id silently moves a beat to the end of the walkthrough
+rather than erroring. Reading the literal to learn the order, which
+`CLAUDE.md` §8 invites by calling the beats a behaviour spec, gives the wrong
+sequence.
+
+### 3.24 `tutSkip` and `tutComplete` duplicate twenty-two teardown lines
+**CONFIRMED 2026-12-26 (axis 5). New.** `ancient-map.html`
+Anchors: `function tutSkip()`, `function tutComplete()`
+
+The two exit paths are identical for 22 consecutive lines — seven watch
+removers, three interval clears, two highlight clears, five `window.tut*`
+teardowns, the FAB-callout IIFE, the banner class, `tutGateDisengage()` and
+`ptlSet('tutorialActive', false)` — and diverge only in the last two or three:
+`tutSkip` writes `'skipped'` then flashes the closing tips, `tutComplete`
+writes `'done'`, takes the first autosave and closes the modal.
+
+An unmarked duplicate, and the kind §7 corollary 3 is about: adding a watcher
+or a poll to the tutorial means remembering to tear it down in **both**. Note
+the one deliberate asymmetry inside the divergence: only `tutComplete` calls
+`ptlAutoSave()`, so a player who **skips** has no save until the next year
+boundary. That reads as intentional (the skip path leaves the game exactly as
+it stands) rather than as an oversight.
+
 ## 4. S4 — dead code and dead data
 
 All **CONFIRMED** by occurrence count unless noted. The count convention:
@@ -1733,6 +1867,67 @@ flagging them would just work.
 
 *Fix shape:* add `hasBow: true, hasJavelin: true` to two table rows.
 
+### 3.25 The tutorial battle cannot be failed, because nothing reads its result
+**CONFIRMED 2026-12-26 (axis 5) — a declared deferral, not an oversight. New.**
+`ancient-map.html`
+Anchors: `Returning from the Sardis assault (treated as a win)`,
+`(The loss branch is still deferred.)`
+
+`tutMaybeStart` resumes the walkthrough at `post-battle` on the strength of
+`tutorialAwaitingBattle` alone. **No tutorial code reads `lastBattleResult`,
+`battleCasualties` or anything else the battle writes** — verified by grepping
+the whole 1,300-line tutorial region: zero matches. The source says so itself
+in both anchors above.
+
+*What actually happens on a loss*, traced rather than assumed — and it is
+better than it looks:
+
+- The walkthrough does **not** hang. `_tutAwaitReplenishThenBrief` polls for
+  the replenish panel but carries a `waited > 3000` fallback, so a battle that
+  produced no panel still advances to `set-tax` after 3 s.
+- The narrative does **not** claim a victory. `_tutShowSardisBrief` — the
+  modal that said "Sardis is taken" — is dead (§4.11), so nothing is shown.
+- `build-temples` does **not** require Sardis: `tutGateEngage` is called with
+  `templePlacement: true` and the banner says "tap one of your cities".
+
+So the player who loses is walked through taxes and temples for an empire that
+never gained Sardis, told nothing either way, and the pointer reaches `closing`
+normally. *Failure:* the tutorial and the campaign can disagree about whether
+the war's first battle was won, and the only thing keeping that from being
+visibly wrong is a modal that happens to be dead. Reviving §4.11's
+`_tutShowSardisBrief` would make a loss assert a victory outright.
+
+*Also reachable the same way:* abandoning the battle (browser Back to the map
+before it ends) satisfies the identical condition, so it too resumes as though
+Sardis fell.
+
+Not scored as a defect — the comment marks it as deferred work. Recorded so the
+deferral is in the register rather than only in a comment.
+
+### 4.11 Three dead members of the tutorial's cross-block interface
+**CONFIRMED by occurrence count 2026-12-26 (axis 5). New.**
+`line-battle.html`, `ancient-map.html`
+Anchors: `window._btutOrderKind` (**1 match**), `_btut_origCommitOrder`
+(**1 match**), `function _tutShowSardisBrief()` (**1 match**)
+
+- **`window._btutOrderKind`** — defined in the combat block as part of the
+  documented `_btut*` surface, never called. The beats use
+  `_btutAttackArmed()` instead, which tests `_orderKind === 'attack'`
+  internally, so the raw accessor has no consumer.
+- **`_btut_origCommitOrder`** — declared in the beats' 13-name `var` line and
+  never read or written. `CLAUDE.md` §8 names it as one of the three saved
+  originals; the real third is `_btut_origConfirmAbility`. Of the other twelve
+  names on that line, every one has a real use.
+- **`_tutShowSardisBrief`** — a 12-line modal step in the map tutorial with no
+  caller. Its only call site was rewired: `_tutAwaitReplenishThenBrief` now
+  calls `tutAdvance()` directly, with the reason in the comment
+  (`item 12: "The Battle of Sardis" pop-up removed — go straight to the
+  treasury step`). The function was left behind.
+
+*Fix shape:* delete all three. `_btutOrderKind` is the one to think about
+first — it is part of a documented interface, so removing it means correcting
+`CLAUDE.md` §8's function list at the same time.
+
 ## 5. Performance
 
 ### 5.1 ~10 full O(n) passes over `soldiers` per frame
@@ -1905,6 +2100,41 @@ no upkeep at all. The upkeep was there; only the arrears bookkeeping was missing
 A missing name tells you a *mechanism* is not implemented the way the player's is,
 never that the *effect* does not happen.
 
+
+### Pass 6 (2026-12-26, axis 5) — four `CLAUDE.md` claims corrected
+
+These were in the steering document, not in this register, but they fail the
+same way and belong in the same place.
+
+**"The map modal is coupled to `onclick` attribute strings and calls
+`removeAttribute('onclick')`, which destroys handlers."** Wrong on both halves.
+`tutShowModal` builds each button with `createElement`, sets `textContent` and
+binds with `addEventListener('click', b.fn)` — the same pattern as
+`_btutShowModal`, which §7 held up as the one to prefer. The two shells differ
+only in element ids, the class prefix, and the map's extra `danger` /
+`_isConfirm` handling. The two `removeAttribute('onclick')` calls are not in a
+modal at all: they are in `tutApplyRaiseLock`, stripping the inline
+`armyNumboxEdit` handler off the troop number boxes so the player cannot type
+past the 25-hoplite cap, paired with `pointerEvents = 'none'`, and the next
+render of the panel restores the attribute from its own template. Deliberate
+and self-repairing.
+
+**"~7 `setInterval` polls."** **13** in the battle block, plus 6 in the map
+tutorial. Corollary 3 again: re-derive the count.
+
+**"A ~12-function `window._btut*` surface, defined in the combat block."** One
+of the twelve is dead (§4.11), and the direction is not uniform: two members
+are flags defined in the **tutorial** block and read by the **combat** block —
+`_btutShoutLocked`, which §8 mentions, and `_btutForceFatigueFlash`, which it
+does not. The latter is read inside the per-frame exhaustion-outline draw to
+paint every soldier's fatigue ring while the sim is paused, so the interface is
+bidirectional, not a one-way API.
+
+**"The 11 battle beats."** Eleven is right for the battle phase, but there are
+**three** beat arrays, not one: `_BTUT_BEATS` (11), `_BTUT_DRAW_BEATS` and
+`_BTUT_ABILITY_BEATS` (5 more between them, covering deploy, ability slotting
+and shout slotting). Sixteen beats in total.
+
 ---
 
 ## 8. The audit plan
@@ -1915,9 +2145,9 @@ phases 1 and 2 are done, and §7 is the evidence for that.
 
 | Phase | Work | Exit criterion | State |
 |---|---|---|---|
-| **0** | Verification tooling | A harness exists and runs green | ~~**done 2026-12-25**~~ — `tools/`, now 15 scenarios, 85 checks |
+| **0** | Verification tooling | A harness exists and runs green | ~~**done 2026-12-25**~~ — `tools/`, now 17 scenarios, 92 checks |
 | **1** | Resolve every UNVERIFIED lead. **No fixes.** | No UNVERIFIED entry left in §1–§5 | ~~**done 2026-12-25**~~ — 21 leads plus §3.7 and §3.8 resolved |
-| **2** | Audit the axes never audited | Each axis has entries or is cleared | **in progress** — axes 1-4 of 5 done; axis 5 (the tutorial spine) remains |
+| **2** | Audit the axes never audited | Each axis has entries or is cleared | ~~**done 2026-12-26**~~ — all five axes audited, each with a record below |
 | **3** | Fix, batched by verification scenario | Each batch green in the harness and played once | **started 2026-12-26** — §1.4 and §3.19 pulled forward out of band at the owner's direction; the batches below are untouched |
 | **4** | Fold what was learned back into `CLAUDE.md` | §4–§6 match the audited behaviour | continuous |
 
@@ -1957,7 +2187,7 @@ what §7 records. These five have never been exercised end to end:
    paths that bypass `applyDamage` (`CLAUDE.md` §6).
 4. ~~**The year tick as a whole**~~ — **done 2026-12-26**; see below. Rather than the three economy entries found
    inside it (§1.2, §2.2, §2.12).
-5. **The tutorial spine** — 11 map steps and 11 battle beats, the most tightly
+5. ~~**The tutorial spine**~~ — **done 2026-12-26**; see below. 11 map steps and 16 battle beats, the most tightly
    coupled subsystem in the repo (`CLAUDE.md` §8).
 
 #### Axis 1 — the handoff contract: audited 2026-12-26
@@ -2107,6 +2337,55 @@ failed, 7 known-open, 0 errors, 13 scenarios.**
 | `newGameSeed` is correctly excluded | **Holds.** Written by `index.html` on New Game, consumed one-shot, deny-listed — so a loaded save skips the Greek army seeding, which is the intent. |
 | Every key the map reads is written somewhere | **Holds**, both directions: zero orphan reads, and the seven keys the map writes without reading are all legitimately battle-side (`armyTroops`, `armyXp`, `enemyTroops`, `enemyXp`, `aiOverrideTroops`, `conqueredCityPop`, `techEffects`). |
 | Five `lostCities` readers handle both schema forms | **Four of five do** (`CLAUDE.md` said three — corrected). The fifth, in `aiHandleUprisings`, has no `Array.isArray` guard and would silently drop its write, because `JSON.stringify` discards properties set on an array. **Not reachable**: the init pass rewrites storage to the object form before any year tick can run, and the one writer that can emit an array (the conquest branch) runs *earlier in the same handler*. A latent trap like §3.11, not a live bug. |
+
+#### Axis 5 — the tutorial spine: audited 2026-12-26
+
+Method: treat the coupling surface as a **contract between four parties** — the
+map tutorial, the battle's combat block, the battle's tutorial block, and the
+`ptl.*` keys between them — and check every crossing mechanically rather than
+by reading flow. Four sweeps: every step name against every dispatch case;
+every DOM id the two tutorials touch against the markup; every member of the
+`_btut*` interface against its consumers; every monkey-patched name against how
+it is declared.
+
+**Found:** §2.20 (follow-general is dead end to end — the broadest find of the
+axis, and the one that reaches furthest outside the tutorial), §3.21 (the
+dispatcher is missing `battle-sardis`), §3.22 (the three monkey-patches depend
+on `function`-declaration scoping in a `const`-dialect file), §3.23 (the beats'
+play order overwrites the array literal), §3.24 (22 duplicated teardown lines),
+§3.25 (the tutorial battle cannot be failed — a declared deferral) and §4.11
+(three dead interface members).
+
+**Corrected:** four `CLAUDE.md` claims, written up as pass 6 in §7. The modal
+one matters most — §7 had been telling the next session to prefer the battle
+copy's binding pattern over the map's, when both copies already use it.
+
+**Cleared — checked and holding.** The sweeps were mostly negative, which is the
+useful result for a subsystem this coupled:
+
+| Claim | Result |
+|---|---|
+| Every dispatch case names a real step | **Holds** for all ten. No typos; the gap is the missing eleventh (§3.21), not a misspelled one. |
+| Every DOM id the beats poll exists | **25 of 26 hold.** The exception is `#btn-follow-gen` — §2.20. |
+| Every DOM id the map tutorial touches exists | **Holds, all 31**, including `arm-s-hoplite` / `arm-v-hoplite`, which are absent from the markup because they are built per-subtype as `'arm-s-' + sub`. Tracing the producer dissolved that one — corollary 2. It does couple the raise-army step to the literal `UNIT_STATS` key `hoplite`. |
+| All six `_BTUT_LOCKABLE` selectors exist | **Holds.** |
+| `_order`'s ids match the beats | **Holds**, eleven for eleven. |
+| The four control-lock mechanisms all exist | **Holds** — `_setPlayerControlsEnabled` (3 call sites), `playerLostControl`, the pre-battle curtain, `_btutApplyLockout`. |
+| The post-battle step cannot hang | **Holds**, via `_tutAwaitReplenishThenBrief`'s `waited > 3000` fallback. |
+| Saving is unreachable during the walkthrough | **Holds, but not where it looks.** `ptlWriteSave` has no tutorial guard — only `ptlAutoSave` does. What actually blocks it is one CSS rule, `body.ptl-tut-gated #save-btn{ display:none; }`. So the protection is the hard gate's body class, not the engine; `_tutSaveStep` disengages the gate precisely to reveal the button, then `tutComplete` lifts the autosave guard. Grepping `ptlWriteSave` for a guard and finding none proves nothing — corollary 1. |
+
+**Guarded:** `s-tutorial-spine` pins all eleven step names and the index of
+`battle-sardis` (the one the battle layer tests for), using the fact that
+`TUT_STEPS` is one of the map's five true globals — everything else in the
+tutorial is closure-private and unreachable from the harness.
+`s-follow-general-dead` loads a real battle page and measures §2.20. Full run
+after: **86 passed, 0 failed, 6 known-open, 0 errors, 17 scenarios.**
+
+**Not done:** the walkthrough has not been *played*. Every finding here is
+traced or measured against a loaded page, not driven through eleven steps and
+sixteen beats by hand. §3.22's hang in particular is reasoned from JS scoping
+rules, not observed — though it needs no observation, since the premise
+(`window.X` is undefined for a `const`) is not in doubt.
 
 ### Phase 3 — fix batches
 

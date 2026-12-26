@@ -532,6 +532,57 @@ var SCENARIOS = [
       { name: "report totalPop is not double-counting this year's growth",
         expr: 'window.__tb.pop > window.__tb.growth', expect: true }
     ]
+  },
+
+  /* Axis 5. The tutorial step vocabulary is the only part of the map's
+     tutorial reachable from outside its load handler: TUT_STEPS is a true
+     global, everything else is closure-private. Pinning the spine catches a
+     reorder or rename, which would strand the step dispatch and every
+     `=== 'step-name'` guard with no error. */
+  {
+    id: 's-tutorial-spine',
+    title: 'The guided-tutorial step spine is the documented 11-step order',
+    covers: ['AUDIT §3.21', 'CLAUDE.md §5 (ptl.tutorialStep vocabulary)'],
+    session: { playerSide: 'greece' },
+    url: 'ancient-map.html',
+    waitFor: 'typeof TUT_STEPS !== "undefined"',
+    checks: [
+      { name: 'eleven steps, in order',
+        expr: 'TUT_STEPS.join(",")',
+        expect: 'intro-popup,raise-army,merge-with-miletus,advance-time-merge,'
+              + 'attack-sardis,advance-time-sardis,battle-sardis,post-battle,'
+              + 'set-tax,build-temples,closing' },
+      { name: 'battle-sardis is the handoff step the battle layer tests for',
+        expr: 'TUT_STEPS.indexOf("battle-sardis")', expect: 6 },
+      { name: 'the terminal values are outside the spine',
+        expr: 'TUT_STEPS.indexOf("done") < 0 && TUT_STEPS.indexOf("skipped") < 0',
+        expect: true }
+    ]
+  },
+
+  /* Axis 5. Follow-general: the button it was bound to is gone from the UI,
+     so toggleFollowGeneral has no caller, isFollowing is permanently false,
+     getFollowTarget always returns null at its three live call sites, and the
+     `followGeneral` coach mark can never fire (its guard needs the button).
+     The first check is `known`: restoring the button should report NOW FIXED. */
+  {
+    id: 's-follow-general-dead',
+    title: 'Follow-general has no control, so the whole feature is unreachable',
+    covers: ['AUDIT §2.20'],
+    session: { playerSide: 'greece', armyTroops: [{ hoplite: 40 }] },
+    url: 'line-battle.html?preview=1&from=map&mapType=small&city=Sardis',
+    waitFor: 'typeof _isPreview !== "undefined" && typeof followingGeneral !== "undefined"',
+    checks: [
+      { name: 'the follow-general button exists in the battle UI',
+        expr: 'document.getElementById("btn-follow-gen") !== null', expect: true,
+        known: 'AUDIT §2.20 - removed from the UI; toggleFollowGeneral lost its only caller' },
+      { name: 'the handler itself is still present (so the fix is a binding, not a rewrite)',
+        expr: 'typeof toggleFollowGeneral', expect: 'function' },
+      { name: 'getFollowTarget is still wired into movement',
+        expr: 'typeof getFollowTarget', expect: 'function' },
+      { name: 'nothing can have set the follow flag',
+        expr: 'followingGeneral', expect: false }
+    ]
   }
 ];
 

@@ -30,7 +30,7 @@ the game does not reference it. See `tools/README.md` and §9.
 | `ancient-map.html` | 931 KB | 17,818 | **The campaign layer** |
 | `line-battle.html` | 897 KB | 17,794 | **The battle layer** |
 | `icons/` | — | — | `apple-touch-icon.png`, `icon-192.png`, `icon-512.png`, `icon-512-maskable.png` |
-| `tools/` | 64 KB | 1,252 | **Audit harness** - static server, browser scenario runner, headless CI runner. Not part of the game; see `tools/README.md` |
+| `tools/` | 66 KB | 1,303 | **Audit harness** - static server, browser scenario runner, headless CI runner. Not part of the game; see `tools/README.md` |
 | `.github/` | 2.7 KB | 63 | One Actions workflow: runs the harness on every push |
 | `.gitattributes` | 66 B | — | `* text=auto` |
 
@@ -340,7 +340,14 @@ finish.
 units** — that last one is what implements "engaged melee remain engaged".
 
 Four movement-target sources, in the order the loop consults them: move order →
-follow-general → formation slot → nearest enemy / order-driven advance.
+follow-general → formation slot → nearest enemy / order-driven advance. **Only
+three of the four can ever produce a target — measured 2026-12-26.** The button
+`toggleFollowGeneral` was bound to is gone from the HUD, so that function has no
+caller, `s.isFollowing` is permanently false for every soldier, and
+`getFollowTarget` returns null at all three of its live per-frame call sites.
+`AUDIT.md` §2.20 has the trace. Do not reason about follow-general as a live
+movement source — and do not delete `getFollowTarget` either: restoring the
+feature is a binding, not a rewrite.
 
 ### The tactical AI
 
@@ -458,7 +465,12 @@ set-tax → build-temples → closing
 
 plus two terminal values set outside the spine: `done` and `skipped`.
 `tutAdvance()` walks the array by index, falling through to `'closing'` off the
-end. Only `battle-sardis`, `post-battle`, `done` and `skipped` are ever written
+end. **`tutGoToStep`'s switch covers ten of the eleven — `battle-sardis` has no
+case** and lands in `default:`, which deactivates the tutorial. Unreachable
+today (the step is written directly by the `doCityAttack` wrapper and the
+resume path special-cases it), but adding the `tutAdvance()` call that every
+other transition uses would silently end the walkthrough — `AUDIT.md` §3.21,
+guarded by `s-tutorial-spine`. Only `battle-sardis`, `post-battle`, `done` and `skipped` are ever written
 with a string literal *(verified)*; the rest are reached through the index walk.
 
 `line-battle.html` reads `ptl.tutorialActive` + `ptl.tutorialStep ===
@@ -467,7 +479,10 @@ battle; it otherwise only touches `seenTips` and the two `lastSlotted*` keys.
 
 The **six** battle coach marks are the only ids ever written into
 `ptl.seenTips` *(verified)*: `variantSelect`, `drawLines`, `commandGeneral`,
-`aggression`, `followGeneral`, `routWarning`. The map's own coach marks are dead
+`aggression`, `followGeneral`, `routWarning` — but only **five** can ever be
+written. `followGeneral`'s tip guards on `#btn-follow-gen`, which no longer
+exists, so it returns at its first line; two timers are still armed every battle
+to show it (`AUDIT.md` §2.20). The map's own coach marks are dead
 (an unconditional `return`), so in practice the battle layer is `seenTips`'s only
 writer even though both files read it.
 
@@ -640,10 +655,16 @@ Change one, change the other:
 - `ptlGet` / `ptlSet` / `ptlSeen` / `ptlMarkSeen` in both large files.
 - **`window.tutHand`** — the animated guide-hand overlay, "identical to the map
   copy minus the Leaflet resolver" (`line-battle.html` ~l.16570).
-- **The tutorial modal shell** — `_btutShowModal` "mirrors the map modal". The
-  battle copy binds buttons with `addEventListener`; the map copy is coupled to
-  `onclick` **attribute strings** and calls `removeAttribute('onclick')`, which
-  destroys handlers. Prefer the battle copy's pattern when touching either.
+- **The tutorial modal shell** — `_btutShowModal` "mirrors the map modal", and
+  **both copies build buttons the same way**: `createElement`, `textContent`,
+  `addEventListener('click', b.fn)`. They differ only in element ids, the class
+  prefix, and the map's extra `danger` / `_isConfirm` handling. (Earlier drafts
+  of this file said the map copy used `onclick` attribute strings and destroyed
+  handlers with `removeAttribute('onclick')`. It does not — corrected
+  2026-12-26, `AUDIT.md` §7 pass 6. The two `removeAttribute('onclick')` calls
+  are in `tutApplyRaiseLock`, stripping `armyNumboxEdit` off the troop number
+  boxes so the player cannot type past the 25-hoplite cap; the next render of
+  the panel restores the attribute from its own template.)
 
 Beyond these marked duplicates, the following are *unmarked* repetitions found
 while reading, and are the likeliest places for a change to be applied once and
@@ -664,16 +685,16 @@ easiest to break silently.
 battle polls them. `ptl.tutorialAwaitingBattle` is set before launch and consumed
 on return.
 
-**Across `line-battle.html`'s two script blocks**, the entire interface is a
-~12-function `window._btut*` surface, defined in the combat block because it
-closes over combat state:
+**Across `line-battle.html`'s two script blocks**, the interface is a
+12-function `window._btut*` surface, defined in the combat block because it
+closes over combat state — **plus two flags going the other way** (below):
 
 ```
 _btutSetSimFrozen(frozen)    gameSpeed = frozen ? 0 : 1
 _btutForceShout(id)          slot a shout + refresh the button
 _btutGeneralPathReady()      !isDrawingCommand && generalCommandPath.length >= 2
 _btutClearGeneralPath()
-_btutOrderKind()             -> _orderKind
+_btutOrderKind()             -> _orderKind        (DEAD: no caller)
 _btutAttackArmed()           -> moveOrderMode !== null && _orderKind === 'attack'
 _btutOrderMode()             -> moveOrderMode
 _btutPendingShout()          -> _pendingShoutA
@@ -683,19 +704,42 @@ _btutRestoreGeneralZoom()
 _btutWorldToScreen(wx, wy)   world → CSS px via cam.worldView
 ```
 
-plus `window._btutShoutLocked`, which the shout button reads.
+Two flags run the **opposite** way — set in the tutorial block, read in the
+combat block: `window._btutShoutLocked`, which the shout button reads, and
+`window._btutForceFatigueFlash`, read inside the per-frame exhaustion-outline
+draw so every soldier's fatigue ring can be shown while the sim is paused. The
+surface is bidirectional, not a one-way API. `_btutOrderKind` is defined and
+never called — `AUDIT.md` §4.11.
 
 **The beats monkey-patch combat functions.** `_BTUT_BEATS` arming code saves
-originals into `_btut_origSkirmish`, `_btut_origFireShout`,
-`_btut_origCommitOrder` and restores them in `disarm`, and uses ~7 `setInterval`
-polls plus DOM-visibility polling of panel ids. **Renaming
-`toggleSkirmishOrder`, `fireShout`, the order-commit function, or any of the
-panel element ids breaks the tutorial with no error.**
+originals into `_btut_origSkirmish`, `_btut_origFireShout` and
+`_btut_origConfirmAbility` and restores them in `disarm`, and uses **13**
+`setInterval` polls plus DOM-visibility polling of panel ids. (`_btut_origCommitOrder`
+is declared and never used; earlier drafts named it as the third — §4.11.)
+
+**The three patched targets must stay `function` declarations.** The patch is
+`window.toggleSkirmishOrder = ...` across the script boundary, and in a classic
+script only `function` declarations become window properties — `const` and `let`
+do not. So converting `toggleSkirmishOrder`, `fireShout` or
+`confirmAbilitySelection` to a `const` arrow function, which matches this file's
+dialect everywhere else, makes `window.X` undefined, the wrapper lands on a
+property nobody calls, the beat's `done()` never fires, and **the tutorial hangs
+mid-walkthrough with no error and no log** (`AUDIT.md` §3.22). Renaming them, or
+any of the panel element ids, breaks it the same silent way.
 
 There are **four** independent ways player controls get locked, and a change to
 input handling should be checked against all of them: `_setPlayerControlsEnabled`,
 `playerLostControl`, the pre-battle curtain, and the tutorial's
 `_btutApplyLockout` / `_BTUT_LOCKABLE` list.
+
+There are **three** beat arrays, not one: `_BTUT_BEATS` (11, the battle phase),
+`_BTUT_DRAW_BEATS` and `_BTUT_ABILITY_BEATS` (5 more across deploy, ability
+slotting and shout slotting). And **`_BTUT_BEATS`'s literal order is not the
+play order** — an IIFE 230 lines below rewrites the array in place from a
+hard-coded id list, and a typo there moves a beat silently to the tail rather
+than erroring (§3.23). The play order is `moveGeneral, genCircle, genFocus,
+shout, skirmish, armyCharge, stamina, attack, attackStop, moveFormInfo,
+release`.
 
 The 11 battle beats double as a **behaviour spec** worth auditing against the
 code, since they state intended mechanics in plain language — e.g. "Hold locks
@@ -879,9 +923,11 @@ register is trustworthy. **Phases 0 and 1 are done** (the harness in `tools/`,
 and every lead resolved). **Phase 2 is in progress:** of its five axes, 1 (the
 handoff contract), 2 (the save round trip), 3 (combat correctness) and 4 (the
 year tick) are audited — each with its own record in §8 naming what it found and
-what it corrected. **Axis 5 (the tutorial spine) remains**, plus one axis-3 lead
-left open: melee queues hits into `_hits` while cavalry and the general apply
-damage immediately. **Phase 3 has begun out of band:** §1.4 and §3.19 were
+what it corrected. **Axis 5 (the tutorial spine) is done too, so phase 2 is
+closed** — it produced §2.20, four S3 entries and §4.11, and corrected four
+claims in *this* file (§7 pass 6). One axis-3 lead is still open: melee queues
+hits into `_hits` while cavalry and the general apply damage immediately.
+**Phase 3 has begun out of band:** §1.4 and §3.19 were
 pulled forward and fixed on 2026-12-26 at the owner's direction — §1.4 because
 it is a save-integrity defect live on the published build. The batches in §8
 are otherwise untouched.
