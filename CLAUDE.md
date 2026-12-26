@@ -780,34 +780,46 @@ text-selection suppression. Don't strip these as redundant.
 
 The defect inventory lives in **[`AUDIT.md`](AUDIT.md)**, not here — it is
 reference material rather than working instructions, and keeping it out of this
-file keeps the per-session context cost down.
+file keeps the per-session context cost down. **`AUDIT.md` §8 holds the agreed
+audit plan**: five phases, fixing deliberately deferred to phase 3 until the
+register is trustworthy.
 
 `AUDIT.md` groups findings by severity (S1 breaks play → S4 cleanup), marks each
-`CONFIRMED` / `UNVERIFIED` / `HARMLESS`, and locates every one with a **grep
-anchor** rather than a line number, since line numbers drift.
+`CONFIRMED` / `UNVERIFIED` / `HARMLESS` / `FIXED`, and locates every one with a
+**grep anchor** rather than a line number, since line numbers drift.
 
-**Read its §7 before acting on any entry.** Twelve claims from earlier drafts
+**Read its §7 before acting on any entry.** Eighteen claims from earlier drafts
 were withdrawn under verification, and §7 names the recurring mistake behind
 them: reading one half of a condition, one branch of a pair, or one producer of
 a value, and inferring the whole mechanism. In a file this size the fix is to
 *trace the data in, not just the code at the site* — ask what actually writes the
-field before concluding anything about who reads it. Its corollary, learned from
-an entry that was wrong twice: **the absence of a key is not evidence that the
-behaviour is absent.**
+field before concluding anything about who reads it. Two corollaries, each
+learned from an entry that was wrong more than once: **the absence of a key is
+not evidence that the behaviour is absent**, and **a symbol that looks dead is
+usually read somewhere you did not grep** — four of pass 4's six withdrawals were
+"this is vestigial" claims about code that is live.
 
 S1 status:
 
 1. ~~`lastBattleResult` decided by DOM text~~ — **fixed 2026-12-25** (§1.1).
+   Guarded by three harness scenarios; see §9.
 2. **Open:** lost cities keep paying — `getEmpireStats` never filters
    `lostCitiesOnLoad`.
 3. ~~Script injection through an imported save~~ — **fixed 2026-12-25** (§1.3),
    after being reproduced as a live exploit. `erasedCities` text is stripped of
    `<` and `>` at the map's parse choke point; do not undo that in favour of
    per-site escaping, and remember that several consumers use `textContent`.
+   Guarded by two harness scenarios, one of them for benign names.
 
-The two AI-economy gaps the owner has confirmed as gaps rather than handicaps
-(§2.2 arrears, §2.12 spending-chain order) are the next economy work.
+The owner has settled the AI-economy scope: the AI gets the player's **full
+arrears-and-desertion model** (§2.2), and **temple building stays where it is in
+the spending chain** — it is the residual claimant by design, so there is no
+reordering to do (§2.12). That leaves uncapped mercenary buying (§2.3) as the
+companion fix rather than a chain change.
 
 Two Persian-side asymmetries (one-sided uprisings, Persian neutral-city
 garrisons) are **confirmed design choices**, not defects — they balance Persia's
 much larger starting empire. `AUDIT.md` §2.11 has the detail. Do not "fix" them.
+**§2.13 is not one of them**: the two capitals carry the weakest large garrisons
+in the game because `mapType` keys both the renderer and the garrison table, and
+it costs Athens more than Persepolis.

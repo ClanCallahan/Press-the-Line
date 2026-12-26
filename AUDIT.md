@@ -30,7 +30,7 @@ Each finding carries:
 
 ### Verification status at a glance
 
-Three passes so far. **Twelve claims from earlier drafts did not survive them**
+Four passes so far. **Eighteen claims from earlier drafts did not survive them**
 and are recorded in [§7 Dissolved](#7-dissolved-checked-and-withdrawn) rather than
 deleted, so the same wrong conclusion is not re-derived.
 
@@ -44,11 +44,21 @@ deleted, so the same wrong conclusion is not re-derived.
   over-claiming direction as before. Two findings were added that reading could
   not have produced: §2.12 (the AI spending chain, traced end to end at the
   owner's request) and §4.6 (found in the console, not the source).
+- **Pass 4 (2026-12-25)** built the harness in `tools/` and worked the two lead
+  buckets (§3.9, §4.4). Of 21 leads, **13 are resolved**: four confirmed dead,
+  two promoted to entries of their own (§2.13 the capital garrisons, §5.5 the
+  per-frame discarded passes), six withdrawn, one reframed. Eight remain
+  UNVERIFIED and are still marked as such. The pass also produced two findings
+  about the code's *shape* rather than its behaviour, both now in `CLAUDE.md` §9:
+  a `let` is not a window property, and the map's campaign state is
+  closure-private and therefore not directly testable.
 
 **Status vocabulary.** `CONFIRMED` means "the mechanism was traced in the
 source" — not "observed in play". `FIXED` means the change is committed *and*
 exercised in a running browser, with what was exercised stated in the entry.
-Where an entry says neither, assume it has not been run.
+`known` in `tools/scenarios.js` marks a harness check that documents an open
+entry here, so a red harness run always means a regression rather than a
+standing gap. Where an entry says none of these, assume it has not been run.
 
 ---
 
@@ -370,6 +380,51 @@ was replaced by the `aiBuildTemples` call and the weights table is never read
 
 ---
 
+### 2.13 The two capitals have the weakest large garrisons in the game
+**CONFIRMED 2026-12-25 (pass 4, promoted from the §3.9 lead bucket).**
+`ancient-map.html` + `line-battle.html`
+Anchor: `greek:   { melee: 14, archer:  6, cavalry: 4 },` (**1 match per file**)
+
+`mapType` does two unrelated jobs. It selects the procedural battle-map renderer,
+and it keys the garrison table. The two capitals are given identity-based tiers
+`greek` and `persian` so they get their bespoke renderers — and that silently
+gives them a bespoke garrison as well:
+
+| Tier | melee | archer | cavalry | total |
+|---|---|---|---|---|
+| `grand` | 22 | 9 | 6 | 37 |
+| `massive` | 28 | 12 | 8 | **48** |
+| `greek` → Athens | 14 | 6 | 4 | **24** |
+| `persian` → Persepolis | 18 | 8 | 5 | **31** |
+
+The tables agree between the two files, so this is not a mirror divergence — it
+is what both copies say. What makes it a defect rather than a tuning choice is
+what the cities would otherwise be. `popToMapType` returns `massive` above
+250,000, and **Athens is 347,318 and Persepolis 536,417** — so both would be
+`massive` (48) if the tier were derived from population as every other city's is.
+The capital tier is an override applied for the renderer's sake, and it halves
+Athens's garrison on the way past.
+
+The consequence is pointed: these two cities **are the victory condition**
+(`checkVictory` / `checkDefeat` fire on `CAPITAL[side]`), and they are the
+softest large targets on the map. Athens at 24 defends barely better than a
+`medium` city at 18.
+
+No capital multiplier exists anywhere to compensate — `isCapitalTier` is read in
+seven places and every one of them is tier assignment, tooltip class or icon
+offset, never garrison size *(verified)*.
+
+*Fix shape:* decouple the two jobs. Either give `greek`/`persian` garrison
+entries at or above `massive`, or key the garrison table off `popToMapType(pop)`
+while leaving `mapType` to choose the renderer. The second is the real fix and
+touches both files, since `MAP_TROOP_COUNTS` is a mirror (`CLAUDE.md` §7).
+
+*Not to be confused with §2.11.* The Persian-side asymmetries are a confirmed
+design choice. This is not one of them: it penalises **both** capitals, and the
+Greek one twice as hard.
+
+---
+
 ## 3. S3 — fragile
 
 ### 3.1 The defence-win blue report is nested inside the enemy-index guard
@@ -452,31 +507,47 @@ Recorded during the read, alongside `allies.some(...)` full scans inside
 `moveUnit` (the performance half of this is confirmed in §5.1). The claim that
 the three implementations differ behaviourally has not been re-checked.
 
-### 3.9 Remaining unverified correctness notes
-**UNVERIFIED.** Recorded during the read-through, mechanism not re-checked.
-Treat each as a lead, not a finding — §7 shows that roughly one in five of these
-does not survive contact with the code.
+### 3.9 Correctness notes from the read-through
+
+**Pass 4 (2026-12-25) worked this bucket.** Each lead below is now either
+resolved into its own entry, withdrawn to §7, or still open. The pass bore out
+the one-in-five estimate almost exactly: of the fourteen leads originally here,
+**five did not survive**.
+
+**Resolved out of this bucket:**
+
+| Lead | Verdict |
+|---|---|
+| Capital-tier garrisons are smaller than `massive` | **Promoted to §2.13** — mechanism found, and it is worse than recorded |
+| `index.html` contains a literal U+2212 minus sign | **Promoted to §4.6** — found in the console, not the source |
+| The map tutorial binds via `onclick` attribute strings | Still open, but it is already a standing instruction in `CLAUDE.md` §7, not a finding to re-derive |
+
+**Withdrawn — see §7 for the reasoning:** `safePos`'s worst case is unbounded;
+mercenaries can be healed above their cap; `gameEndedOutcome` is written into
+save snapshots.
+
+**Still UNVERIFIED.** Mechanism not re-checked. Treat each as a lead, not a
+finding.
 
 - Pass-2 Y-sort assumes world axes (`line-battle.html`).
-- `safePos`'s worst case is unbounded (`line-battle.html`).
 - `VARIANT_VISUAL` diverges from `hasBowSub` / `hasJavelinSub`
   (`line-battle.html`).
 - Three disagreeing population formulas (`ancient-map.html`).
 - Five replenish implementations, one of them dead (`ancient-map.html`);
   the dead one is confirmed at §4.1.
-- Mercenaries can be healed above their cap (`ancient-map.html`).
 - `getTechEffects` relies on a hoisting guard (`ancient-map.html`).
-- `gameEndedOutcome` is written into save snapshots (`ancient-map.html`).
-- Capital-tier garrisons are smaller than `'massive'` (`ancient-map.html`).
 - 14 effect types are supported, 6 reachable; `demoralize` and the Arsenal are
   wired but unreachable (`ancient-map.html`).
-- The map's tutorial binds via `onclick` **attribute strings** and calls
-  `removeAttribute('onclick')`, destroying handlers. `CLAUDE.md` §7 already
-  tells you to prefer the battle copy's `addEventListener` pattern.
-- `index.html`'s SVG contains a literal U+2212 minus sign.
 - iOS Safari ITP can evict `localStorage` after 7 days, taking saves with it.
+  Not a code defect; a platform risk with no mitigation in the file.
 - Google satellite tiles are scraped with no API key and the attribution control
   hidden — a licensing exposure, not a defect.
+
+*Two of these are reachable by the harness now that it exists* — the population
+formulas and the replenish implementations are both map-layer, so they need the
+closure problem in `tools/README.md` solved before they can be asserted on.
+
+---
 
 ### 3.10 `ptlImportSave`'s name clamp diverges between the two copies
 **CONFIRMED.** `ancient-map.html` / `index.html`
@@ -582,23 +653,50 @@ code on one side of the handoff and live readers on the other.
 - `attackCity` declares `var garr = (GARRISON_BY_MAPTYPE || {})[mapType] || …`
   and never reads it.
 
-### 4.4 Dead data and vestigial structure (UNVERIFIED)
+### 4.4 Dead data and vestigial structure
 
-Recorded during the read; counts not re-checked.
+**Pass 4 (2026-12-25) worked this bucket too.** Counts re-checked by grep.
 
-- `highGround` is only ever `'rear'` or `'none'`, so ~30 lines of mid/top/bottom
-  branches are unreachable; `basin.at` is never `'TL'`.
+**CONFIRMED dead:**
+
+- **The map's own coach marks.** `showCoachMark`'s first statement is a bare
+  `return;`, with the comment "one-shot contextual coach-marks removed". Every
+  call site is guarded by `_coachMarkBlocked()`, which is still evaluated, and
+  roughly 60 lines after the `return` are unreachable. This is why the battle
+  layer is `ptl.seenTips`'s only writer in practice (`CLAUDE.md` §5).
+  Anchor: `return;  // one-shot contextual coach-marks removed` (**1 match**)
+- **`#btn-confirm`.** `line-battle.html` binds a click listener to it behind a
+  null guard, and **`id="btn-confirm"` does not appear in the markup at all**
+  (*0 matches*), so the listener never binds. `confirmTroops` is reached by
+  other paths. Harmless, but genuinely vestigial.
+- **`drawTimerInterval`.** Three occurrences total: one declaration and two
+  `clearInterval` calls. **Nothing ever assigns it an interval**, so it is
+  permanently `null` and both clears are no-ops — the remains of the removed
+  draw timer, as the lead suspected. `startDrawTimer` no longer times anything.
+  Anchor: `let drawTimerInterval = null;` (**1 match**)
+- **`highGround` is only ever `rear` or `none`** — 107 literal assignments,
+  59 `none` and 48 `rear`, no third value. But the lead's second half is wrong:
+  there are **no** mid/top/bottom branches to be unreachable. Exactly one
+  comparison exists (`highGround==='rear'`), so nothing is dead here. The same
+  goes for `basin.at`, which is never `TL` — and has no `TL` branch either.
+
+**Promoted out — it is not free:**
+
+- `updateHUD`'s `bAlive` / `rAlive` are computed and never read. `updateHUD` is
+  called from the **per-frame update loop**, so these are two full `O(n)`
+  filter passes over `soldiers` discarded every frame. Moved to §5.5.
+
+**Withdrawn — see §7:** `const W2 = W, H2 = H` is vestigial;
+`_terrainObjects.push(null)`; `_drawSpearGfx`'s `frontShift`.
+
+**Still UNVERIFIED:**
+
 - Every terrain renderer draws a top-band mountain range that the city proxy
   then drops — ~175 lines of drawing.
-- Five renderers `push(null)` into `_terrainObjects`; `const W2 = W, H2 = H` is
-  vestigial.
-- The same per-class troop summation is written twice, 60 lines apart, in
-  `getAIFormations` and `startDrawTimer`; `startDrawTimer` no longer times
-  anything and `drawTimerInterval` survives the removed timer.
-- `updateHUD` computes `bAlive` / `rAlive` and never uses them.
-- `_drawSpearGfx`'s `frontShift`; `#btn-confirm`; the intro's prologue CSS.
-- The map's own coach marks are disabled by an unconditional `return`, which is
-  why the battle layer is `ptl.seenTips`'s only writer in practice.
+- The same per-class troop summation is written twice, ~85 lines apart, in
+  `getAIFormations` (anchor `function getAIFormations()`) and `startDrawTimer`
+  (anchor `function startDrawTimer()`).
+- The intro's prologue CSS.
 
 ### 4.5 Duplicate `CITY_COORDS` keys — HARMLESS
 **CONFIRMED, downgraded.** `ancient-map.html` — anchor `'Gordion':'39.65,32'`
@@ -674,6 +772,28 @@ O(n) per call on the corpse queue. Use an index cursor instead.
 
 ---
 
+### 5.5 `updateHUD` runs two discarded `O(n)` passes every frame
+**CONFIRMED 2026-12-25 (pass 4, promoted from §4.4).** `line-battle.html`
+Anchor: `var bAlive = soldiers.filter(` (**1 match**)
+
+```js
+var bAlive = soldiers.filter(function(s){return s.alive && s.team==='A';}).length;
+var rAlive = soldiers.filter(function(s){return s.alive && s.team==='B';}).length;
+```
+
+Neither is read anywhere — two matches in the whole file, both of them these
+assignments *(verified)*. It was filed under dead code, but `updateHUD()` is
+called from the **per-frame update loop**, between `_updateTerrainFx()` and
+`updateShoutButton()`, so this is not free: it is two complete allocating filter
+passes over `soldiers` discarded on every frame.
+
+That makes it part of §5.1 rather than §4 — it adds two more to the ~10 full
+`O(n)` passes per frame that entry counts, and these two are pure waste rather
+than work with a consumer. It is also the cheapest item in §5 to fix: delete two
+lines.
+
+---
+
 ## 6. Stale comments
 
 **UNVERIFIED except where noted.** Comments in this repo explain *why*, and
@@ -715,6 +835,12 @@ verification**. Kept so the same wrong conclusion is not re-derived.
 | `toggleFollowGeneral` clearing `isFollowing` on team B is a bug | **HARMLESS** — `isFollowing` is set true at exactly one site, gated on `s.team === 'A'`. The other three assignments are defensive `= false` clears. Clearing it on B is a no-op. |
 | Duplicate `CITY_COORDS` keys are a defect | **HARMLESS** — both duplicate pairs carry identical values. Downgraded to S4; see §4.5. |
 | The `textures.remove` no-ops leak GPU memory | **WRONG** (a sharpening attempted during this pass, then withdrawn) — `bakeTiled` registers every tile in `_terrainObjects`, which is destroyed on the next `drawTerrain`. The calls are vestigial but leak nothing. |
+| `safePos`'s worst case is unbounded (battle) | **WRONG** — it is bounded by `maxR=560` with a 12 px step: 47 rings × 36 angles = at most 1,692 probes, then it returns the original position. The real concern is a different one, now recorded in its place: **on failure it silently returns a position it has just proven to be blocked.** |
+| Mercenaries can be healed above their cap (map) | **PREMISE DOES NOT EXIST** — there is no map-side mercenary hp cap to exceed. `_mercMul = 0.7` is applied once, in the battle layer's `createUnit`, at spawn (`CLAUDE.md` §6). Map formations carry the undiscounted `maxHp` and the penalty is re-applied every battle, so healing to `hpCap` is correct. |
+| `gameEndedOutcome` is written into save snapshots (map) | **BY DESIGN** — the key is listed as persistent campaign state in `CLAUDE.md` §5, and its write site carries the comment "Persist the end-state so refreshing doesn't bypass the modal". A save taken after the game ended reopening the endgame modal is the intent, not a leak. |
+| `const W2 = W, H2 = H` is vestigial (battle) | **WRONG** — `W2` and `H2` are referenced throughout the renderer that declares them. A pointless alias, not dead code. |
+| `_terrainObjects.push(null)` in five renderers (battle) | **WRONG** — **0 occurrences**. All eight pushes take a real display object. |
+| `_drawSpearGfx`'s `frontShift` is vestigial (battle) | **WRONG** — it is read two lines later, in `const frontEdge = KIND_DIMS.melee.h / 2 + frontShift`. |
 
 **Second pass, 2026-12-24 — owner review plus a follow-up check.** These were S1
 entries in the committed register:
@@ -748,35 +874,72 @@ never that the *effect* does not happen.
 
 ---
 
-## 8. Suggested audit order
+## 8. The audit plan
 
-The codebase is too large to audit on every axis at once. Ordered by the
-evidence in the code itself, and revised after the 2026-12-24 pass thinned the
-S1 tier to three.
+Agreed with the owner on 2026-12-25. Five phases, each with an exit criterion.
+**Fixing is phase 3** — the register is not trustworthy enough to fix from until
+phases 1 and 2 are done, and §7 is the evidence for that.
 
-1. ~~**The handoff**~~ — **done 2026-12-25** (§1.1). The flipped-outcome risk is
-   closed; the rest of the handoff contract (`CLAUDE.md` §5) is still unaudited.
-2. ~~**Escaping**~~ — **done 2026-12-25** (§1.3), reproduced then fixed at the
-   ingestion choke point. §3.5 (the battle layer has no escaping helper at all)
-   and §3.10 (the import clamp diverges between the two copies) remain open.
-3. **Economy bookkeeping** — §1.2 (lost cities keep paying), then the AI arrears
-   gap at §2.2 and the spending-chain order at §2.12, both of which the owner has
-   confirmed as gaps to close. Year-tick / empire-panel work sharing one
-   verification scenario: lose a city, then watch the empire panel and the AI's
-   treasury and army size over several year ticks.
-4. **Combat correctness** — §2.1 first, since it governs the AI's whole view of
-   the battle, then the class-inconsistent engagement distance and the two
-   damage paths that bypass `applyDamage` (`CLAUDE.md` §6).
-5. **Performance** — §5.2 is the highest-impact single fix; §5.1 is the biggest
-   structural one.
+| Phase | Work | Exit criterion | State |
+|---|---|---|---|
+| **0** | Verification tooling | A harness exists and runs green | ~~**done 2026-12-25**~~ — `tools/`, 8 scenarios, 39 checks |
+| **1** | Resolve every UNVERIFIED lead. **No fixes.** | Zero entries marked UNVERIFIED | **in progress** — 13 of 21 leads resolved |
+| **2** | Audit the axes never audited | Each axis has entries or is cleared | not started |
+| **3** | Fix, batched by verification scenario | Each batch green in the harness and played once | not started |
+| **4** | Fold what was learned back into `CLAUDE.md` | §4–§6 match the audited behaviour | continuous |
+
+### Phase 1 — what is left
+
+Eight leads, listed in §3.9 and §4.4. Two of them (the three population formulas,
+the five replenish implementations) are map-layer and currently **unreachable by
+the harness**, because `ancient-map.html` keeps its campaign state inside its
+`load` handler. See `tools/README.md`.
+
+### Phase 2 — the axes, in order
+
+The read-through found *sites* well and established *mechanisms* badly, which is
+what §7 records. These five have never been exercised end to end:
+
+1. **The handoff contract** beyond §1.1 — the 34 `_PTL_SAVE_DENY` keys,
+   `HANDOFF_KEYS`, the bfcache snapshot. `CLAUDE.md` §5 is the spec to audit
+   against. The harness already covers a slice of this.
+2. **The save round trip** — save → export → import → load, including the
+   `lostCities` array-to-object migration and `ptlImportSave`'s divergent clamp
+   (§3.10).
+3. **Combat correctness** — §2.1 first, since it governs the AI's whole view of
+   the battle, then the class-inconsistent engagement distance and the two damage
+   paths that bypass `applyDamage` (`CLAUDE.md` §6).
+4. **The year tick as a whole**, rather than the three economy entries found
+   inside it (§1.2, §2.2, §2.12).
+5. **The tutorial spine** — 11 map steps and 11 battle beats, the most tightly
+   coupled subsystem in the repo (`CLAUDE.md` §8).
+
+### Phase 3 — fix batches
+
+Batched by the scenario that verifies them, not by severity, because the check is
+running it:
+
+- **Economy batch** — §1.2 (lost cities keep paying), §2.2 (AI arrears), §2.3
+  (uncapped mercenary buying). One scenario: lose a city, then watch the empire
+  panel and the AI's treasury and army size over several year ticks. The owner
+  has confirmed the AI gets the player's full arrears-and-desertion model, and
+  that **temple building stays where it is in the chain** (§2.12).
+- **Escaping batch** — §3.5 (the battle layer has no escaping helper) and §3.10.
+- **Balance batch** — §2.13 (capital garrisons). Touches both files, since
+  `MAP_TROOP_COUNTS` is a mirror.
+- **Cheap wins** — §5.5 (delete two lines), §4.6 (two characters).
 
 **Not an audit axis: faction symmetry.** The Persian-side asymmetries (§2.11,
-§2.10) are a confirmed design choice. Do not sweep for them.
+§2.10) are a confirmed design choice. Do not sweep for them. §2.13 is *not* one
+of these — it penalises both capitals.
 
-Two instruments already in the game beat adding print statements: the gold `#s`
-button (per-class Dealt / Taken / DPS / Hit%) and the `D` key (five debug
-overlays, including the engagement readout whose own comments name the author's
-two standing suspicions). `CLAUDE.md` §9 has the details.
+### Standing instruments
+
+Two already in the game beat adding print statements: the gold `#s` button
+(per-class Dealt / Taken / DPS / Hit%) and the `D` key (five debug overlays,
+including the engagement readout whose own comments name the author's two
+standing suspicions). `CLAUDE.md` §9 has the details, and `tools/README.md` has
+the harness.
 
 Before claiming a finding is fixed, say what was actually verified. A
 grep-verified edit is not a played-through battle, and the two failure modes are
