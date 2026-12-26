@@ -267,6 +267,88 @@ var SCENARIOS = [
     ]
   },
   {
+    /* AUDIT §8 phase 2 axis 2 - the save round trip.
+       CLAUDE.md §5: a snapshot is sessionStorage minus _PTL_SAVE_DENY minus
+       ptl.*, and the map's init must rebuild from sessionStorage alone. This
+       drives the real engine: write -> read -> mutate -> restore. */
+    id: 's-save-roundtrip',
+    title: 'ptlWriteSave / ptlRestoreSnapshot round-trip keeps campaign state and drops transients',
+    covers: ['CLAUDE.md §5 save system', 'AUDIT §8 axis 2'],
+    session: {
+      playerSide: 'persia', difficulty: 'hard', mapYear: '472',
+      treasury: '88000', advancedArms: '41000', taxRate: '14',
+      salaryArrears: '2500', armyUidSeq: '9', formationIdCounter: '57',
+      armies: [{ cityName: 'Sardis', lat: 38.48, lon: 28.04, troops: { immortals: 12 }, xp: { immortals: [] }, uid: 3 }],
+      enemyArmies: [{ cityName: 'Athens', lat: 37.98, lon: 23.73, troops: { hoplite: 20 }, xp: {} }],
+      capturedCities: ['Miletus'], lostCities: { Ephesus: 481 },
+      cityPopReductions: { Sardis: 1200 }, temples: [],
+      /* transients that must NOT survive into the slot */
+      armyTroops: { immortals: 12 }, lastBattleResult: 'win',
+      battleFormationReport: { blue: {}, red: {} }, roadBattle: '1'
+    },
+    url: 'ancient-map.html',
+    waitFor: 'typeof ptlWriteSave === "function" && typeof ptlRestoreSnapshot === "function"',
+    setup:
+      'window.__wrote = ptlWriteSave("slot1", "Axis 2 probe");' +
+      'window.__meta  = ptlReadSave("slot1");' +
+      /* play on: change the live campaign so a successful restore is visible */
+      'sessionStorage.setItem("treasury", "1");' +
+      'sessionStorage.setItem("mapYear", "401");' +
+      'sessionStorage.removeItem("armies");' +
+      'ptlRestoreSnapshot(window.__meta.data);' +
+      /* export -> import, through a real JSON string */
+      'window.__imported = ptlImportSave("slot2", JSON.stringify(window.__meta));' +
+      'window.__meta2 = ptlReadSave("slot2");',
+    checks: [
+      { name: 'write reported success',      expr: 'window.__wrote', expect: true },
+      { name: 'meta version stamped',        expr: 'window.__meta.v', expect: 1 },
+      { name: 'meta year parsed as a number', expr: 'window.__meta.year', expect: 472 },
+      { name: 'meta faction recorded',       expr: 'window.__meta.faction', expect: 'persia' },
+      { name: 'meta name clamped to 20',     expr: 'window.__meta.name.length <= 20', expect: true },
+      /* persistent state survives the round trip, and as the same strings */
+      { name: 'treasury restored',           expr: 'sessionStorage.getItem("treasury")', expect: '88000' },
+      { name: 'mapYear restored',            expr: 'sessionStorage.getItem("mapYear")', expect: '472' },
+      { name: 'armies restored',             expr: 'JSON.parse(sessionStorage.getItem("armies"))[0].uid', expect: 3 },
+      { name: 'arrears restored',            expr: 'sessionStorage.getItem("salaryArrears")', expect: '2500' },
+      { name: 'lostCities restored',         expr: 'JSON.parse(sessionStorage.getItem("lostCities")).Ephesus', expect: 481 },
+      { name: 'popReductions restored',      expr: 'JSON.parse(sessionStorage.getItem("cityPopReductions")).Sardis', expect: 1200 },
+      /* transients excluded from the slot entirely */
+      { name: 'armyTroops not in slot',      expr: 'window.__meta.data.hasOwnProperty("armyTroops")', expect: false },
+      { name: 'lastBattleResult not in slot', expr: 'window.__meta.data.hasOwnProperty("lastBattleResult")', expect: false },
+      { name: 'roadBattle not in slot',      expr: 'window.__meta.data.hasOwnProperty("roadBattle")', expect: false },
+      { name: 'formation report not in slot', expr: 'window.__meta.data.hasOwnProperty("battleFormationReport")', expect: false },
+      /* and therefore absent after a restore, so no phantom battle resumes */
+      { name: 'no phantom armyTroops after restore', expr: 'sessionStorage.getItem("armyTroops") === null', expect: true },
+      { name: 'no phantom verdict after restore',    expr: 'sessionStorage.getItem("lastBattleResult") === null', expect: true },
+      /* export -> import keeps the slot key format and the meta shape */
+      { name: 'import accepted',             expr: 'window.__imported', expect: true },
+      { name: 'imported slot key format',    expr: 'localStorage.getItem("ptl.save.slot2") !== null', expect: true },
+      { name: 'imported data survives',      expr: 'window.__meta2.data.treasury', expect: '88000' },
+      { name: 'imported faction survives',   expr: 'window.__meta2.faction', expect: 'persia' }
+    ]
+  },
+  {
+    /* CLAUDE.md §5: lostCities carries an array -> object schema migration.
+       The init pass must rewrite storage, not just the in-memory copy, or a
+       later writer that assumes the object form corrupts it. */
+    id: 's-lostcities-migration',
+    title: 'A legacy lostCities array is migrated to the object form in storage',
+    covers: ['CLAUDE.md §5 lostCities migration', 'AUDIT §8 axis 2'],
+    session: {
+      playerSide: 'greece', mapYear: '490', treasury: '50000',
+      lostCities: ['Ephesus', 'Miletus']
+    },
+    url: 'ancient-map.html',
+    waitFor: 'typeof ptlCampaignSnapshot === "function" && document.querySelectorAll(".leaflet-tooltip").length > 20',
+    setup: 'window.__lc = JSON.parse(sessionStorage.getItem("lostCities") || "null");',
+    checks: [
+      { name: 'rewritten as an object',   expr: 'window.__lc !== null && !Array.isArray(window.__lc) && typeof window.__lc === "object"', expect: true },
+      { name: 'both names carried over',  expr: 'Object.keys(window.__lc).sort().join(",")', expect: 'Ephesus,Miletus' },
+      { name: 'migrated years are null',  expr: 'window.__lc.Ephesus === null', expect: true },
+      { name: 'migrated form reaches a save', expr: 'Array.isArray(ptlCampaignSnapshot().lostCities ? JSON.parse(ptlCampaignSnapshot().lostCities) : null)', expect: false }
+    ]
+  },
+  {
     id: 'save-denylist-holds',
     title: 'A campaign snapshot excludes transient battle keys and ptl.* keys',
     covers: ['CLAUDE.md §5 save system'],

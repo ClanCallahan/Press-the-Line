@@ -30,7 +30,7 @@ the game does not reference it. See `tools/README.md` and §9.
 | `ancient-map.html` | 931 KB | 17,818 | **The campaign layer** |
 | `line-battle.html` | 897 KB | 17,794 | **The battle layer** |
 | `icons/` | — | — | `apple-touch-icon.png`, `icon-192.png`, `icon-512.png`, `icon-512-maskable.png` |
-| `tools/` | 45 KB | 950 | **Audit harness** - static server, browser scenario runner, headless CI runner. Not part of the game; see `tools/README.md` |
+| `tools/` | 54 KB | 1,099 | **Audit harness** - static server, browser scenario runner, headless CI runner. Not part of the game; see `tools/README.md` |
 | `.github/` | 2.7 KB | 63 | One Actions workflow: runs the harness on every push |
 | `.gitattributes` | 66 B | — | `* text=auto` |
 
@@ -113,6 +113,15 @@ Roughly in file order:
   recruitment, mercenary hiring, consolidation, strike/raid armies, articulation
   point scan (iterative Tarjan), replenishment, retreat, uprising suppression.
   All of it runs on the year tick.
+
+  **`aiState.doctrine` is a constant — measured 2026-12-26.** `aiUpdateMomentum`
+  reads `lastBattleResult`, which the map's own init consumed and removed long
+  before the year tick runs, so `aiState.momentum` never leaves 0 and the
+  doctrine is pinned to `'consolidating'` after the first tick. Its only two
+  consumers both test `!== 'defensive'`, so **the AI can never enter a defensive
+  posture** and never stops ordering strike and raid armies. Do not reason about
+  offensive/defensive AI behaviour as if it switches; `AUDIT.md` §2.17 has the
+  trace and three fix options.
 - **The Gods** (~l.10869–12010) — per-temple tech trees, general-ability
   registry, effect metadata, temple placement/build/convert/burn, AI temple
   building. `getTechEffects(side)` collapses this into the flat effects object
@@ -359,8 +368,13 @@ fields added by the tick system (`moving`, `moveWpIdx`, `moveSegProg`, …).
 `troops` and `xp` are keyed by unit subtype (`hoplite`, `saparabara`, …).
 
 `lostCities` carries a **schema migration**: older saves hold an array of names,
-current code an object `{name: yearLost}`. Three separate call sites detect the
-array form and migrate it in place. Any new reader must handle both.
+current code an object `{name: yearLost}`. There are **five** readers of the raw
+key; **four** detect the array form and migrate it in place *(verified
+2026-12-26 — the file previously said three)*. The fifth, in
+`aiHandleUprisings`, has no guard and would silently lose its write, since
+`JSON.stringify` discards properties set on an array; it is unreachable only
+because the init pass rewrites storage to the object form before any year tick
+can run. Any new reader must handle both forms — do not rely on that ordering.
 
 **Transient handoff state** (one battle only; consumed with `removeItem`):
 listed in `_PTL_SAVE_DENY` in `ancient-map.html` (34 keys) and excluded from

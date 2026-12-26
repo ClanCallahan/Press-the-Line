@@ -57,7 +57,7 @@ Node nor Python. A change to `ci-harness.mjs` is only proven by a run on GitHub.
 ## What a run means
 
 ```
-41 passed, 0 failed, 3 known-open, 0 scenario error(s), across 9 scenario(s)
+66 passed, 0 failed, 3 known-open, 0 scenario error(s), across 11 scenario(s)
 ```
 
 | Outcome | Meaning |
