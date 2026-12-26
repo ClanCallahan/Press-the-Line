@@ -116,6 +116,22 @@ Roughly in file order:
   registry, effect metadata, temple placement/build/convert/burn, AI temple
   building. `getTechEffects(side)` collapses this into the flat effects object
   the battle reads.
+
+  **What the trees actually grant, measured 2026-12-25.** `getTechEffects`'s
+  switch handles **22** effect types; `TECH_TREES` uses exactly **7**:
+  `unit_unlock`, `general_ability`, `shout_unlock`, `bar_linger_mult`,
+  `bar_radius_mult`, `bar_extra_count`, `bar_wedge_deg`. So temples give you
+  **units, general abilities, shouts and general-bar geometry — and nothing
+  else**. Every stat and economy field on the effects object
+  (`damagePct`, `armorPct`, `armsPct`, `armsPopThreshold`, `armoryAvailable`,
+  `birthRateAdd`, `incomePct`, `incomeFlat`, and all six `speed*`) is
+  **permanently at its default**, even though live consumers read each one —
+  `calcIncome`, `calcBirthRate`, `getEmpireStats`, army movement, the AI
+  economy, the whole empire-panel bonus section, and `BATTLE_TECH` on the other
+  side of the handoff. Do not reason about a temple stat bonus as if it applies;
+  it does not. `AUDIT.md` §2.14 has the enumeration and the open question of
+  whether the trees regressed or the consumers are vestigial.
+
 - **Year tick** (~l.12011–12370) — economy, desertion, uprisings, new-year report.
 - **Save engine + tutorial** (~l.14741–17300) — see §6.
 - **Endgame** (~l.17296+) — capital capture victory/defeat.
@@ -782,22 +798,36 @@ The defect inventory lives in **[`AUDIT.md`](AUDIT.md)**, not here — it is
 reference material rather than working instructions, and keeping it out of this
 file keeps the per-session context cost down. **`AUDIT.md` §8 holds the agreed
 audit plan**: five phases, fixing deliberately deferred to phase 3 until the
-register is trustworthy.
+register is trustworthy. **Phases 0 and 1 are done** (the harness in `tools/`,
+and every lead resolved); **phase 2 is next** — five axes never exercised end to
+end, listed in §8 in the order to take them.
 
 `AUDIT.md` groups findings by severity (S1 breaks play → S4 cleanup), marks each
 `CONFIRMED` / `UNVERIFIED` / `HARMLESS` / `FIXED`, and locates every one with a
-**grep anchor** rather than a line number, since line numbers drift.
+**grep anchor** rather than a line number, since line numbers drift. As of
+2026-12-25 **nothing in §1–§5 is UNVERIFIED**; §6's stale-comment list is the
+only material still carrying that status.
 
-**Read its §7 before acting on any entry.** Eighteen claims from earlier drafts
-were withdrawn under verification, and §7 names the recurring mistake behind
-them: reading one half of a condition, one branch of a pair, or one producer of
-a value, and inferring the whole mechanism. In a file this size the fix is to
-*trace the data in, not just the code at the site* — ask what actually writes the
-field before concluding anything about who reads it. Two corollaries, each
-learned from an entry that was wrong more than once: **the absence of a key is
-not evidence that the behaviour is absent**, and **a symbol that looks dead is
-usually read somewhere you did not grep** — four of pass 4's six withdrawals were
-"this is vestigial" claims about code that is live.
+**Read its §7 before acting on any entry.** Twenty-one claims from earlier drafts
+were withdrawn or corrected under verification, and §7 names the recurring
+mistake behind them: reading one half of a condition, one branch of a pair, or
+one producer of a value, and inferring the whole mechanism. In a file this size
+the fix is to *trace the data in, not just the code at the site* — ask what
+actually writes the field before concluding anything about who reads it. Three
+corollaries, each learned from an entry that was wrong more than once:
+
+1. **The absence of a key is not evidence that the behaviour is absent** — §2.2
+   survived two passes while wrong on exactly this.
+2. **A symbol that looks dead is usually read somewhere you did not grep** —
+   four of pass 4's six withdrawals were "this is vestigial" claims about live
+   code.
+3. **A lead written from one grep hit misses scope as often as it invents it.**
+   Pass 5 corrected leads in *both* directions: two were overcounted (five
+   replenish engines are two; three population formulas are one helper plus two
+   copies) and four were understated (one Y-sort is six; two dead features are
+   fifteen; three separation paths are five). Re-derive the count, don't inherit
+   it.
+
 
 S1 status:
 

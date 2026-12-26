@@ -30,7 +30,7 @@ Each finding carries:
 
 ### Verification status at a glance
 
-Four passes so far. **Eighteen claims from earlier drafts did not survive them**
+Five passes so far. **Twenty-one claims from earlier drafts did not survive them**
 and are recorded in [§7 Dissolved](#7-dissolved-checked-and-withdrawn) rather than
 deleted, so the same wrong conclusion is not re-derived.
 
@@ -45,13 +45,25 @@ deleted, so the same wrong conclusion is not re-derived.
   not have produced: §2.12 (the AI spending chain, traced end to end at the
   owner's request) and §4.6 (found in the console, not the source).
 - **Pass 4 (2026-12-25)** built the harness in `tools/` and worked the two lead
-  buckets (§3.9, §4.4). Of 21 leads, **13 are resolved**: four confirmed dead,
+  buckets (§3.9, §4.4). Of 21 leads, 13 were resolved: four confirmed dead,
   two promoted to entries of their own (§2.13 the capital garrisons, §5.5 the
-  per-frame discarded passes), six withdrawn, one reframed. Eight remain
-  UNVERIFIED and are still marked as such. The pass also produced two findings
-  about the code's *shape* rather than its behaviour, both now in `CLAUDE.md` §9:
-  a `let` is not a window property, and the map's campaign state is
-  closure-private and therefore not directly testable.
+  per-frame discarded passes), six withdrawn, one reframed. The pass also
+  produced two findings about the code's *shape* rather than its behaviour, both
+  now in `CLAUDE.md` §9: a `let` is not a window property, and the map's
+  campaign state is closure-private and therefore not directly testable.
+- **Pass 5 (2026-12-25)** closed both lead buckets and the last two UNVERIFIED
+  entries. **Nothing in §1–§5 is marked UNVERIFIED any more**; only §6's comment
+  list still is, by its own header. The eight remaining code leads produced nine
+  new entries — §2.14, §2.15, §3.13, §3.14, §3.15, §4.7, §4.8, §4.9, §4.10 — and
+  three more §7 rows; §3.7 and §3.8 were confirmed in place. The two non-code
+  leads (iOS ITP eviction, Google tile licensing) are reclassified as accepted
+  platform risks. Two leads were **overcounted** rather than wrong (five
+  replenish engines are two; three population formulas are one helper plus two
+  copies) and four were **understated** (the Y-sort is six sorts, not one; 15 of
+  22 tech-effect types are inert, not the claimed two features; the separation
+  divergence is five paths, not three). The pattern across both directions is
+  the same: a lead written from one grep hit is as likely to miss scope as to
+  invent it.
 
 **Status vocabulary.** `CONFIRMED` means "the mechanism was traced in the
 source" — not "observed in play". `FIXED` means the change is committed *and*
@@ -425,6 +437,81 @@ Greek one twice as hard.
 
 ---
 
+### 2.14 Fifteen of the twenty-two tech-effect types are never granted by any tech
+**CONFIRMED by set difference 2026-12-25.** `ancient-map.html`
+Anchors: `case 'armory_available':  out.armoryAvailable = true; break;`
+(**1 match**) and `var TECH_TREES = {` (**1 match**)
+
+`getTechEffects`'s switch handles **22** effect types. Extracting every
+`effect:{type:…}` from the whole of `TECH_TREES` (l.11097–11191, no mutation
+anywhere — *verified*) yields exactly **7**:
+
+```
+shout_unlock (12)  general_ability (12)  bar_radius_mult (12)  bar_linger_mult (12)
+unit_unlock (7)    bar_wedge_deg (6)     bar_extra_count (6)
+```
+
+The other fifteen — `damage_pct`, `armor_pct`, `arms_pct`,
+`arms_pop_threshold`, `armory_available`, `birth_rate_add`, `income_pct`,
+`income_flat`, `speed_campaign`, `speed_melee`, `speed_archer`,
+`speed_cavalry`, `speed_general`, `speed_all`, `shout_placeholder` — have **no
+producer**. So the Gods grant units, abilities, shouts and general-bar geometry,
+and never a stat or an economy bonus.
+
+**The consumers are live and numerous**, which is what makes this a finding
+rather than a tidy-up:
+
+| Consumer | Field | Effect of it being permanently zero |
+|---|---|---|
+| `calcIncome` (anchor `Math.floor(base * (1 + fx.incomePct / 100)) + fx.incomeFlat`) | `incomePct`, `incomeFlat` | no temple ever raises income |
+| `calcBirthRate` (anchor `return base + fx.birthRateAdd;`) | `birthRateAdd` | no temple ever raises births |
+| `getEmpireStats` (anchor `if (pop >= fx.armsPopThreshold) {`) | `armsPct`, `armsPopThreshold` | arms output and the 20 000 blacksmith floor are fixed |
+| army movement (anchor `var techMult = 1 + (fx.speedCampaign / 100);`) | `speedCampaign` | `techMult` is always exactly 1 |
+| `advanceAiEconomy` (anchor `totalArmsProduction = Math.floor(totalArmsProduction * (1 + aiFx.armsPct / 100));`) | same, AI side | same |
+| the empire panel's tech-bonus rows (anchor `if (fx.damagePct)     addRow(`) | 9 fields | **every one of those rows is permanently hidden** |
+| the Arsenal subsystem (anchor `if (fx.armoryAvailable && !placed) {`) | `armoryAvailable` | build UI, AI build and the +50 % arms bonus are all unreachable |
+| `BATTLE_TECH` in `line-battle.html` | `damagePct`, `armorPct`, `speed*` | every tech stat bonus crossing the handoff is zero |
+
+This is the single largest inert surface found so far. It needs the owner's
+call before any fix: either the trees lost their economy and stat techs in a
+rewrite (a regression to restore) or the switch cases, the panel rows and the
+whole Arsenal are vestigial (a deletion). The code cannot tell you which.
+
+Note the shape of the evidence — this is *not* an inference from one site. Every
+consumer above was located by grep and read; the producer side was enumerated
+exhaustively from a table that nothing mutates.
+
+### 2.15 An erased city shows its full pre-erasure population
+**CONFIRMED 2026-12-25.** `ancient-map.html`
+Anchors: `var dispPop = slaved ? Math.round(pop * 0.1) : (pop + (popBonuses[name] || 0));`
+(**1 match**, the city table) and
+`var dispPop  = slaved ? Math.round(basePop * 0.1) : (basePop + (popBonuses[cityName] || 0));`
+(**1 match**, the marker refresh)
+
+The canonical helper is `getEffectiveCityPop` (anchor
+`function getEffectiveCityPop(name) {`, **24 callers** — levies, recruitment,
+replenish, the AI economy, the growth tick, `getEmpireStats`, and even the dev
+city editor). It reduces a city to 10 % when
+
+```js
+var razed = slavedCities.indexOf(name) >= 0 || erasedCities.hasOwnProperty(name);
+```
+
+Two display sites hand-roll the same formula and **test `slaved` only**. Both
+compute `erased` on the very next line and use it for the display name, then
+drop it from the population expression.
+
+*Consequence, and it is visible:* an **erased-and-colonized** city — whose
+population the conquest panel put to the sword, with no redistribution — renders
+its **full base population** in the city table and on its map marker. The marker
+case is worse than a wrong number, because the icon tier is re-derived from
+`dispPop` (the comment right below reads "marker size tracks the city's CURRENT
+population"), so an erased city also keeps a full-size icon. Meanwhile the
+empire panel, the levy system and the AI all see 10 %.
+
+*Fix shape:* replace both expressions with a call to `getEffectiveCityPop`,
+which is already in scope at both sites. Two lines.
+
 ## 3. S3 — fragile
 
 ### 3.1 The defence-win blue report is nested inside the enemy-index guard
@@ -493,19 +580,61 @@ On a degenerate path (total length 0, i.e. every input point identical) all `n`
 returned elements are the *same* object. Any consumer that mutates a sampled
 point mutates all of them. Only reachable on a zero-length path.
 
-### 3.7 The general's deployment preview passes `(w, h)`
-**UNVERIFIED.** `line-battle.html`
+### 3.7 The general's deployment preview box has its dimensions transposed
+**CONFIRMED 2026-12-25.** `line-battle.html`
+Anchor: `const r=gameScene.add.rectangle(sp.x,sp.y,w,h,0xc9a84c,0.35);`
+(**1 match**)
 
-Recorded during the read: melee, archer and `revealLines` all pass `(h, w)`; the
-general's path passes `(w, h)`. Not re-checked — confirm the call signatures on
-both sides before acting.
+The melee and archer previews pass `(h, w)`, under a comment that explains
+exactly why: "Formation faces +X: depth (h) runs horizontally, width (w) runs
+vertically. Phaser rectangle(cx, cy, width, height) — so pass h first, then w."
+The general's preview, 40 lines below, passes `(w, h)` with no comment.
 
-### 3.8 Three non-matching separation implementations
-**UNVERIFIED.** `line-battle.html`
+`KIND_DIMS.general` is `{ w: 20, h: 26 }`, so the box is drawn 20 wide × 26 tall
+where the file's own convention makes it 26 × 20. `revealLines` is a red herring
+— its signature is `(positions, color, borderColor, w, h, shape)` and all three
+call sites pass `.w, .h`, correctly.
 
-Recorded during the read, alongside `allies.some(...)` full scans inside
-`moveUnit` (the performance half of this is confirmed in §5.1). The claim that
-the three implementations differ behaviourally has not been re-checked.
+*Scope:* one small box, one unit, a 6 px transposition. Recorded for accuracy,
+not urgency; the fix is swapping two identifiers at one call site.
+
+### 3.8 Five separation paths with three different skip-rule sets
+**CONFIRMED and undercounted 2026-12-25.** `line-battle.html`
+Anchor: `getBoxExtent(s, ` (**6 matches** — one definition, five push sites)
+
+The lead said three implementations. Every push is computed the same way —
+`getBoxExtent(s, n) + getBoxExtent(o, -n)` — but **eligibility is decided five
+times, three of them differently**:
+
+| Site | Skip rules | Strength |
+|---|---|---|
+| Passive separation pass (update loop) | `isSkirmishing`, `meleeIsFighting`, `isPassingThrough`, `_sameMoveGroup`, general-vs-melee, friendly-engaged-blocker, "enemy non-melee never pushes friendly melee" | pair friction 0.45 (melee pairs) / 0.18, full force under the overlap threshold; 0.90 overlap allowance for same-kind cavalry/general |
+| `moveUnit` ally repulsion | **a different set**: archer↔melee pass both ways, cavalry pushed only by cavalry, general blocked only by melee. Consults **none** of `isSkirmishing` / `meleeIsFighting` / `isPassingThrough` / `_sameMoveGroup` | `cavScale` 0.2 for any cavalry/general pair, else 1.0 |
+| `moveUnit` general-vs-enemy-melee | none — the loop is already filtered to enemy melee | full |
+| `moveUnit` enemy formation repulsion | gated on `ed > attackRange` | ×3.0 |
+| Hard position corrections (melee, general) | a third set: the general's is `a.team === s.team && !meleeIsFighting(a)` | absolute, applied after the field clamp |
+
+So the passive pass and `moveUnit` disagree about who may walk through whom, and
+a unit's effective collision rules depend on which of the two last touched it in
+the frame.
+
+**The concrete consequence** found while tracing this: `isPassingThrough`
+requires `mg.path`:
+
+```js
+return !!(mg && mg.path && mg.path.length && (s._movePathIdx || 0) < mg.path.length && ...);
+```
+
+A **slot group** — Form-a-Line, and the AI's blocking line — has `mg.slots` and
+no `mg.path`, so its units never count as passing through and are walled off by
+non-fighting friendly melee that a path group would slip past. `CLAUDE.md` §4
+states that every move-group consumer must handle both shapes; this is one that
+silently does not.
+
+*Fix shape:* unify the eligibility test into one predicate both callers use, and
+make `isPassingThrough` accept a slot group that has not yet reached its slot.
+Neither is a safe drive-by — this governs whether lines merge, and the comments
+record several tunings already made to it.
 
 ### 3.9 Correctness notes from the read-through
 
@@ -526,26 +655,27 @@ the one-in-five estimate almost exactly: of the fourteen leads originally here,
 mercenaries can be healed above their cap; `gameEndedOutcome` is written into
 save snapshots.
 
-**Still UNVERIFIED.** Mechanism not re-checked. Treat each as a lead, not a
-finding.
+**Pass 5 (2026-12-25) closed this bucket.** Every code lead that was left has a
+verdict; only the two platform risks remain, and neither is a code defect.
 
-- Pass-2 Y-sort assumes world axes (`line-battle.html`).
-- `VARIANT_VISUAL` diverges from `hasBowSub` / `hasJavelinSub`
-  (`line-battle.html`).
-- Three disagreeing population formulas (`ancient-map.html`).
-- Five replenish implementations, one of them dead (`ancient-map.html`);
-  the dead one is confirmed at §4.1.
-- `getTechEffects` relies on a hoisting guard (`ancient-map.html`).
-- 14 effect types are supported, 6 reachable; `demoralize` and the Arsenal are
-  wired but unreachable (`ancient-map.html`).
+| Lead | Verdict |
+|---|---|
+| Pass-2 Y-sort assumes world axes | **Promoted to §3.13**, and much broader than stated — the whole pairing model is world-Y-ordered in six places, while the correct lateral axis is computed, kept in sync, and used only by the debug overlay |
+| `VARIANT_VISUAL` diverges from `hasBowSub` / `hasJavelinSub` | **Promoted to §4.10** — real, cosmetic only: the chariot and the elephant are the two units that shoot while engaged and the two with no weapon props |
+| Three disagreeing population formulas | **Promoted to §2.15**, count corrected — one canonical helper with 24 callers plus **two** hand-rolled copies that omit the erase case. The dev editor, probably the lead's third, uses the helper |
+| Five replenish implementations, one dead | **Promoted to §3.14**, count corrected to **two** — `replenishOneFormation` / `replenishAllDamaged` are wrappers over `partialReplenish`; the fifth was the dead `conqueredCityRep*` path at §4.1 |
+| `getTechEffects` relies on a hoisting guard | **CONFIRMED and benign.** The guard is real and necessary: `TEMPLES`, `TECH_TREES` and `templeList` are `var`-initialised *after* the function, so an early caller gets `undefined` and the three `typeof` tests return safe defaults. A *second*, unrelated guard — `typeof getTechEffects === 'function'` at the mercenary market — is dead, since function declarations hoist within the same scope; filed in §6 |
+| 14 effect types supported, 6 reachable; `demoralize` and the Arsenal unreachable | **Promoted to §2.14 and §4.7**, and the counts were understated: **22** types are handled and only **7** are granted. `demoralize` and the Arsenal are both confirmed unreachable, and thirteen more types join them |
+
+**Remaining — accepted platform risks, not defects, and not further verifiable
+from the source:**
+
 - iOS Safari ITP can evict `localStorage` after 7 days, taking saves with it.
-  Not a code defect; a platform risk with no mitigation in the file.
+  No mitigation exists in the file and none is cheap; export-to-file is the
+  only durable path the game offers. Worth a line in the save UI, not a fix.
 - Google satellite tiles are scraped with no API key and the attribution control
-  hidden — a licensing exposure, not a defect.
-
-*Two of these are reachable by the harness now that it exists* — the population
-formulas and the replenish implementations are both map-layer, so they need the
-closure problem in `tools/README.md` solved before they can be asserted on.
+  hidden by CSS. A licensing exposure for the owner to weigh, with no technical
+  remedy short of changing tile providers.
 
 ---
 
@@ -605,6 +735,108 @@ the whole `moveAction` / `moveSegIdx` / `moveFrac` movement path as dead code on
 the player side.
 
 ---
+
+### 3.13 Melee pairing ranks by world Y while the correct lateral axis is maintained and never used
+**CONFIRMED 2026-12-25.** `line-battle.html`
+Anchors: `a.container.y - b.container.y` (**6 matches** — the whole pairing
+model) and `chain._latX = -Math.sin(fa); chain._latY = Math.cos(fa);`
+(**1 match**)
+
+The chain-to-chain melee pairing ranks both sides along **world Y** in six
+places: Pass 1's `sf`/`se` (under the comment "Within each assignment,
+rank-pair by ascending Y"), Pass 2's synthetic chain and its unmatched-enemy
+list, and the `_sf`/`_se` fallback.
+
+Three lines above that fallback, the same function computes the chain's real
+axes from its locked facing:
+
+```js
+const fa = chain._lockedFacingAngle ?? (chain[0]?.team === 'A' ? 0 : Math.PI);
+chain._fwdX = Math.cos(fa); chain._fwdY = Math.sin(fa);
+chain._latX = -Math.sin(fa); chain._latY = Math.cos(fa);
+```
+
+`_latX`/`_latY` is the lateral axis — exactly the quantity a rank-pairing should
+project onto. It is written in **three** places and kept in step as the chain
+rotates (`_aiFaceChain` updates it at `CHAIN_FACE_RATE`), and its **only**
+consumer is the debug overlay, which draws it as a line. The pairing next door
+ignores it.
+
+*Why it mostly works:* a team-A chain at facing 0 has `_lat = (0, 1)`, so the
+lateral projection **is** world Y. The canonical geometry — city on the right,
+lines drawn roughly vertically — keeps most chains near that. A chain rotated
+toward 90° has `_lat ≈ (-1, 0)`, so the correct order is along world −X and the
+Y-sort degenerates to near-arbitrary: units at nearly equal Y sort by
+floating-point noise, and the rank-pairing scrambles.
+
+*Second defect in the same block, found while tracing it:* Pass 2 assigns
+`eSorted[Math.min(i, eSorted.length - 1)]`, so every surplus friendly beyond the
+unmatched-enemy count piles onto the **same last enemy**; and `unmatchedMelee` is
+snapshotted once before the chain loop, so later chains re-target enemies that
+earlier chains already claimed, despite `targeted.add(t)`.
+
+*Fix shape:* project onto the chain axis —
+`(a.container.x*latX + a.container.y*latY) - (b.container.x*latX + b.container.y*latY)`
+— at all six sites. Two of them already have the axis in scope. **Do not fix the
+Pass 2 overflow clause in the same change**; it alters melee concentration and
+needs its own play-test.
+
+### 3.14 The AI's replenish is a separate engine with four behavioural differences
+**CONFIRMED, and the lead's count corrected, 2026-12-25.** `ancient-map.html`
+Anchors: `function partialReplenish(armyIdx, targets) {` (**1 match**) and
+`function aiReplenishArmies() {` (**1 match**)
+
+The lead claimed "five replenish implementations, one of them dead". There are
+**two** engines. `replenishOneFormation` and `replenishAllDamaged` are
+three-line wrappers that both call `partialReplenish`; the fifth was the dead
+`conqueredCityRep*` consumption, already recorded at §4.1.
+
+The two real engines differ in kind, not in detail:
+
+| | player `partialReplenish` | AI `aiReplenishArmies` |
+|---|---|---|
+| Affordability | computes a `fraction` and **partially** refills | **all-or-nothing**: `return`s the whole army if it cannot pay in full |
+| Pop protection | clamps spend to `cityPop` | hard `AI_POP_FLOOR` guard |
+| Cost loop | per `xp` entry, `hpLost / maxHp` | per subtype, `hpLost / (maxHp * troops[sub])` then `* troops[sub]` |
+| Restore loop | the entries it priced | **`Object.keys(a.xp)`** — every subtype, priced or not |
+
+That last row is the one that matters. The AI prices from
+`Object.keys(a.troops)` and heals from `Object.keys(a.xp)`. Any subtype present
+in `xp` but absent from `troops` is **healed for free** — which is the same
+`troops`/`xp` desync that §3.11 records as a latent trap, now with a second
+consumer. No reachable producer of the desync was found (see §3.11), so this is
+latent rather than live.
+
+The player-versus-AI asymmetry is a separate question and overlaps §2.2: the AI
+repairs at full or not at all and pays no arrears, the player repairs
+proportionally to what they can afford.
+
+### 3.15 The AI's per-class troop summation is written twice, and the two feed different consumers
+**CONFIRMED 2026-12-25.** `line-battle.html`
+Anchors: `function getAIFormations()` (**1 match**) and
+`function startDrawTimer()` (**1 match**)
+
+The same eight-line block — sum `window._enemyTroops` into melee/archer/cavalry
+by `UNIT_STATS[sub].class`, then fall back to `AI_*_COUNT` if the total is zero
+— appears in both functions, 85 lines apart and identical but for variable
+names. `startDrawTimer` **calls `getAIFormations()` on its sixth line**, so the
+first copy has already run before the second one repeats it.
+
+The duplication is not cosmetic, because the two copies feed different things:
+
+- copy 1 → `generateAIPlacement(...)`, i.e. the **stroke geometry**;
+- copy 2 → `gameScene._aiCounts`, which `commitBattle` uses to decide **how many
+  troops to spawn**.
+
+They agree today only because the code is identical. The comment immediately
+below copy 2 records what happens when placement and count disagree: the reveal
+"under-drew the reveal to well under half the army — even though the actual
+spawn placed it all".
+
+This is the fourth member of the family `CLAUDE.md` §6 already names (the
+two-pass troop allocation, three copies) and should be fixed the same way: have
+`getAIFormations` return `{ placement, counts }` and let `startDrawTimer` use
+both.
 
 ## 4. S4 — dead code and dead data
 
@@ -689,14 +921,18 @@ code on one side of the handoff and live readers on the other.
 **Withdrawn — see §7:** `const W2 = W, H2 = H` is vestigial;
 `_terrainObjects.push(null)`; `_drawSpearGfx`'s `frontShift`.
 
-**Still UNVERIFIED:**
+**Pass 5 (2026-12-25) closed this bucket.**
 
-- Every terrain renderer draws a top-band mountain range that the city proxy
-  then drops — ~175 lines of drawing.
-- The same per-class troop summation is written twice, ~85 lines apart, in
-  `getAIFormations` (anchor `function getAIFormations()`) and `startDrawTimer`
-  (anchor `function startDrawTimer()`).
-- The intro's prologue CSS.
+- The dropped top-band mountain range → **promoted to §4.8**. Confirmed by
+  arithmetic against `topLimit`, not by reading: nothing in the band survives,
+  and the measured extent is **153 lines** across seven renderers, not ~175.
+- The duplicated per-class troop summation → **promoted to §3.15**. It is worse
+  than a duplicate: the two copies feed *different* consumers (stroke geometry
+  vs spawn counts), and `startDrawTimer` calls `getAIFormations` before
+  repeating its work.
+- The intro's prologue CSS → **promoted to §4.9**. A full selector census
+  against the markup's ids found ~60 orphan lines, the remains of a paged-scene
+  prologue replaced by the Leaflet cinematic.
 
 ### 4.5 Duplicate `CITY_COORDS` keys — HARMLESS
 **CONFIRMED, downgraded.** `ancient-map.html` — anchor `'Gordion':'39.65,32'`
@@ -727,6 +963,125 @@ hyphen in most editors.
 since nobody has ever seen these shapes drawn.
 
 ---
+
+### 4.7 `demoralize` is the one general ability no tech grants
+**CONFIRMED 2026-12-25.** `ancient-map.html` / `line-battle.html`
+Anchor: `demoralize:    { effectDesc: 'Affected enemies deal \u221250% damage' },`
+(**1 match**)
+
+`GENERAL_ABILITIES_META` holds 16 ids. Enumerating every grant in `TECH_TREES`
+accounts for 15 of them:
+
+- `attackBuff`, `defenseBuff` — free baselines, no research (the in-code comment
+  says so, and `BATTLE_TECH`'s default seeds exactly those two);
+- `archerRange`, `armorPierce`, `spearDurable`, `fearAura`, `frenzy`,
+  `boltFromAbove` — six `general_ability` grants, matching the comment "the
+  other six are unlocked by completing the corresponding tech";
+- `rally`, `terrorize`, `pressLine`, `heal`, `berserk`, `flood` — six
+  `shout_unlock` grants (shouts share the metadata table).
+
+`demoralize` appears in **no** grant of either kind. It is nonetheless
+implemented end to end: the damage pipeline applies it (anchor
+`const demStrength = getAbilityStrengthFor(s.team, 'demoralize');`), it has a
+badge colour and a `downSword` glyph in both files, and it carries a weight in
+**all three** AI doctrine tables plus an `AI_ABILITY_OFFENSE` score of −2.
+
+It is unreachable for the AI too: the AI's pool is `getUnlockedAbilities('B')`,
+gated by the same `unlockedGeneralAbilities` set, so the doctrine weights for
+`demoralize` can never be drawn from. Nothing is asymmetric here — the ability
+is simply dead on both sides.
+
+*Fix shape:* one `general_ability` entry in a zeus / ahuraMazda tree, or delete
+the metadata, the weights, the badge and the damage branch. A balance decision,
+not a code one.
+
+### 4.8 The top-band mountain range is drawn seven times and dropped every time
+**CONFIRMED by arithmetic 2026-12-25.** `line-battle.html`
+Anchor: `const MR_H = H * 0.15;   // max depth = 240px` (**1 match**, the
+expanded copy) and `const MR_H=H*0.15;` (**4 matches**) / `const MR_H=H2*0.15;`
+(**2 matches**)
+
+All seven terrain renderers author a mountain range in the top band. The city
+proxy's classifier drops it:
+
+```js
+function cls(centerY, minY) {
+  if (centerY < topLimit) return 'drop';
+```
+
+with `topLimit = H * 0.15 = 720`. Every primitive in the band is well inside it:
+the base fill centres at 306, the peak ellipses at 559–588, the grass-fade bands
+at 528–626, the snow-line rocks at 30–426. **Nothing survives** — the drop is not
+marginal, so no change to the art can accidentally make part of it reappear.
+
+Measured extent: 39 lines in the `medium` renderer (the expanded original), 20
+each in `small` / `large` / `grand` / `massive`, 17 each in the two capitals —
+**153 lines** of drawing code that cannot render. The lead's "~175" was close.
+
+The proxy still executes every call before discarding it, so the cost is bake-time
+only and one-off; the real cost is 153 lines a future author will maintain in the
+belief that they are visible.
+
+*Also stale:* the surviving comment says "max 15% = 240px deep". `H` is 4800, so
+15 % is 720px. 240 dates from an `H` of 1600, two world-size changes ago. Filed
+in §6.
+
+### 4.9 `intro.html` carries the CSS of a paged-scene prologue it no longer has
+**CONFIRMED by selector census 2026-12-25.** `intro.html`
+Anchor: `/* ── Scene headings coloured per scene ── */` (**1 match**)
+
+The intro was once a paged prologue — numbered scenes with Next / Prev / Skip
+buttons and a scene counter. It is now a Leaflet camera cinematic (`#cine-*`),
+and exactly one page of the old system survives: `#sec-begin`, the final
+"Begin Campaign" screen.
+
+Every id the markup actually defines was enumerated, and compared against the
+stylesheet. Orphaned:
+
+| Selector | Note |
+|---|---|
+| `#sec-title`, `#sec-darius`, `#sec-persia`, `#sec-greece`, `#sec-revolt` | the five cinematic beats; per-scene `h2` colours plus a `#sec-darius` background gradient |
+| `.scene-nav`, `.scene-nav button` | the fixed bottom nav bar |
+| `.btn-next`, `.btn-prev`, `.btn-skip` | only `.btn-begin` is still used; the live Skip/Next are `#cine-skip` / `#cine-next`, styled by id |
+| `.scene-counter`, `.scene-counter .sc-num` | the "scene 3 of 6" readout |
+| `.intro-city-marker` + `.icm-halo` / `.icm-dot` / `.icm-label` | a complete marker style block, superseded by `.cine-marker` + `.cm-*`, which is what the JS sets |
+| `.map-wrap` | a 16:9 framed map container |
+| `.flame` + `.scene.active .flame` | no element carries the class |
+
+Live and correctly paired, for the avoidance of a second pass: `.star` (set in
+JS), `.reveal` / `.reveal-2..4`, `.scene` / `.scene-inner`, `.ornament`,
+`.empire-label` + `.el-*`, `.cine-caption`, `.cine-title`, `.cine-marker` +
+`.cm-*`, `.empire-border` (set in JS, styled at
+`.leaflet-overlay-pane path.empire-border`), and every `#cine-*` id.
+
+*Fix shape:* deletion, ~60 lines. Zero risk — none of it can be reached. Worth
+doing only alongside other work in the file.
+
+### 4.10 `VARIANT_VISUAL`'s weapon flags diverge from the mechanical predicates
+**CONFIRMED 2026-12-25.** `line-battle.html`
+Anchors: `const VARIANT_VISUAL = {` (**1 match**) and
+`function hasBowSub(sub)` (**1 match**)
+
+Two parallel notions of "carries a bow / a javelin":
+
+| | bow | javelin |
+|---|---|---|
+| **mechanical** (`hasBowSub` / `hasJavelinSub`, read by `createUnit`) | psiloi, immortals, medianCav, heavyCav, **scytheChariot, warElephant** | psiloi, heavySkirmisher, medianCav, heavyCav, **scytheChariot, warElephant** |
+| **visual** (`VARIANT_VISUAL.hasBow` / `.hasJavelin`) | psiloi, immortals, medianCav, heavyCav | psiloi, heavySkirmisher, medianCav, heavyCav |
+
+So the Scythe Chariot and the War Elephant — which are *exactly* the two
+subtypes `firesInMeleeSub` covers, i.e. the units built to keep shooting while
+engaged — carry neither a slung bow nor a javelin on their sprite.
+
+This is **cosmetic only**: nothing reads `VARIANT_VISUAL` for combat, and the
+`_vv.hasBow` / `_vv.hasJavelin` reads are all `scene.add.rectangle` prop calls.
+The tell is in the comments next to them — "Slung bow on rider's back (Medium
+Cavalry)" — written for `medianCav` and never extended when the chariot and the
+elephant gained their secondary weapons. Both already draw in that same cavalry
+branch (`_vv.chariotBlades` / `_vv.elephantTusks` sit ten lines above), so
+flagging them would just work.
+
+*Fix shape:* add `hasBow: true, hasJavelin: true` to two table rows.
 
 ## 5. Performance
 
@@ -819,6 +1174,17 @@ makes a wrong comment actively dangerous, not cosmetic.
 - The btut header's "B2–B8 land in following increments" (they landed).
 - `geoBlockedAt` treats river bands as impassable while `geoImpassableWaterAt`'s
   comment calls rivers "crossable".
+- `typeof getTechEffects === 'function'` at the mercenary market
+  (anchor `(typeof getTechEffects === 'function') ? getTechEffects(troopSide)`)
+  — **CONFIRMED dead, 1 of 16 call sites.** Both it and `getTechEffects` are
+  2-space-indented function declarations in the same `load`-handler scope, so
+  hoisting makes the test unconditionally true and the `{ unitUnlocks:{} }`
+  fallback unreachable. It reads as an ordering hazard and there is none.
+  Not to be confused with the *real* guard inside `getTechEffects` on
+  `TEMPLES` / `TECH_TREES` / `templeList`, which is necessary — see §7.
+- `"max depth = 240px"` on the mountain-range block — **CONFIRMED stale**; `H`
+  is 4800, so `H * 0.15` is 720px. Same vintage as the `"y=1360"` comment above.
+  See §4.8.
 
 ---
 
@@ -841,6 +1207,9 @@ verification**. Kept so the same wrong conclusion is not re-derived.
 | `const W2 = W, H2 = H` is vestigial (battle) | **WRONG** — `W2` and `H2` are referenced throughout the renderer that declares them. A pointless alias, not dead code. |
 | `_terrainObjects.push(null)` in five renderers (battle) | **WRONG** — **0 occurrences**. All eight pushes take a real display object. |
 | `_drawSpearGfx`'s `frontShift` is vestigial (battle) | **WRONG** — it is read two lines later, in `const frontEdge = KIND_DIMS.melee.h / 2 + frontShift`. |
+| Five replenish implementations, one dead (map) | **OVERCOUNTED** — **two** engines, not five. `replenishOneFormation` and `replenishAllDamaged` are three-line wrappers over `partialReplenish`, and the fifth was the dead `conqueredCityRep*` path already at §4.1. The real finding is the player/AI divergence, now §3.14. |
+| Three disagreeing population formulas (map) | **OVERCOUNTED** — one canonical helper (`getEffectiveCityPop`, 24 callers) plus **two** hand-rolled display copies. The dev city editor, probably the third, calls the helper twice. The divergence is real and is now §2.15. |
+| `getTechEffects` relies on a hoisting guard (map) | **TRUE AND NECESSARY** — not a defect. `TEMPLES` / `TECH_TREES` / `templeList` are `var`-initialised after the function, so the three `typeof` tests are load-bearing for early callers. A *different* guard, `typeof getTechEffects === 'function'`, is the dead one; §6. |
 
 **Second pass, 2026-12-24 — owner review plus a follow-up check.** These were S1
 entries in the committed register:
@@ -883,17 +1252,30 @@ phases 1 and 2 are done, and §7 is the evidence for that.
 | Phase | Work | Exit criterion | State |
 |---|---|---|---|
 | **0** | Verification tooling | A harness exists and runs green | ~~**done 2026-12-25**~~ — `tools/`, 8 scenarios, 39 checks |
-| **1** | Resolve every UNVERIFIED lead. **No fixes.** | Zero entries marked UNVERIFIED | **in progress** — 13 of 21 leads resolved |
-| **2** | Audit the axes never audited | Each axis has entries or is cleared | not started |
+| **1** | Resolve every UNVERIFIED lead. **No fixes.** | No UNVERIFIED entry left in §1–§5 | ~~**done 2026-12-25**~~ — 21 leads plus §3.7 and §3.8 resolved |
+| **2** | Audit the axes never audited | Each axis has entries or is cleared | **next** |
 | **3** | Fix, batched by verification scenario | Each batch green in the harness and played once | not started |
 | **4** | Fold what was learned back into `CLAUDE.md` | §4–§6 match the audited behaviour | continuous |
 
-### Phase 1 — what is left
+### Phase 1 — closed 2026-12-25
 
-Eight leads, listed in §3.9 and §4.4. Two of them (the three population formulas,
-the five replenish implementations) are map-layer and currently **unreachable by
-the harness**, because `ancient-map.html` keeps its campaign state inside its
-`load` handler. See `tools/README.md`.
+All 21 leads from §3.9 and §4.4 have a verdict, and so do the two entries that
+carried an UNVERIFIED status of their own (§3.7, §3.8 — both confirmed, both
+undercounted). §6's comment list is the only UNVERIFIED material that remains,
+and it is flagged as such in its own header. The tally across passes 4 and 5:
+
+| Outcome | Count |
+|---|---|
+| Promoted to an entry of its own | 11 leads — §2.13, §2.14, §2.15, §3.13, §3.14, §3.15, §4.6, §4.7, §4.8, §4.9, §4.10, §5.5. Twelve entries, because the tech-effect lead split into §2.14 (the fifteen inert types) and §4.7 (`demoralize`) |
+| Confirmed dead, recorded in place | 4 (map coach marks, `#btn-confirm`, `drawTimerInterval`, the `highGround` range) |
+| Withdrawn or corrected into §7 | 9 |
+| Reclassified as an accepted platform risk | 2 (iOS ITP eviction, Google tile licensing) |
+
+Phase 1 ran entirely on reading plus arithmetic, not on the harness — the two
+map-layer leads that pass 4 flagged as harness-unreachable (the population
+formulas, the replenish engines) were settled by tracing producers and consumers
+instead. **The closure problem in `tools/README.md` is therefore still open**, and
+it still blocks Phase 3's economy batch from being verified automatically.
 
 ### Phase 2 — the axes, in order
 
