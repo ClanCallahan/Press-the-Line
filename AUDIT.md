@@ -629,6 +629,65 @@ either site alone: the producer looks correct, the consumer looks correct, the
 road-battle clear looks like belt-and-braces. Only enumerating all three
 together shows the gap.
 
+### 2.17 The AI's momentum is permanently zero, so its doctrine is a constant
+**CONFIRMED 2026-12-26 (phase 2, save axis).** `ancient-map.html`
+Anchors: `var result = sessionStorage.getItem('lastBattleResult');` (**1 match**)
+and `aiState.momentum` (**3 matches** — one default, two writers)
+
+A producer/consumer ordering bug, found while enumerating which `_PTL_SAVE_DENY`
+keys the map reads. `lastBattleResult` is read **twice**: at l.1193 in the
+battle-return processing, and again by `aiUpdateMomentum`. The first read is
+followed by `removeItem` at l.1294 — both inside the map's `load` handler.
+`aiUpdateMomentum` runs from `aiYearTick`, which the year tick calls long
+afterwards.
+
+So on every year tick `result` is `null`, and neither branch fires:
+
+```js
+if      (result === 'win')  aiState.momentum = Math.max(-10, aiState.momentum - 2);
+else if (result === 'loss') aiState.momentum = Math.min(10,  aiState.momentum + 2);
+```
+
+Those are the **only two writers of `aiState.momentum` in the repo** — the third
+occurrence is the `momentum:0` default in `loadAiState`. Momentum is therefore
+permanently 0, and the thresholds are unreachable in both directions
+(`AI_MOMENTUM_OFFENSIVE = 3`, `AI_MOMENTUM_DEFENSIVE = -2`). The next three
+lines then pin the doctrine:
+
+```js
+if      (aiState.momentum >= AI_MOMENTUM_OFFENSIVE) aiState.doctrine = 'offensive';
+else if (aiState.momentum <= AI_MOMENTUM_DEFENSIVE) aiState.doctrine = 'defensive';
+else                                                 aiState.doctrine = 'consolidating';
+```
+
+`aiState.doctrine` is set to `'consolidating'` on the **first** year tick and
+never changes again, overwriting the `'defensive'` default it was seeded with.
+
+**The consequence is narrower than it first looks, and worth stating precisely.**
+`aiState.doctrine` has exactly **two** consumers, and both test the same thing:
+
+| Site | Gate | Guards |
+|---|---|---|
+| `aiLightReorder` | `aiState.doctrine !== 'defensive'` | `aiOrderStrikeArmy` + the cached-choke re-route |
+| `aiYearTick` | `aiState.doctrine !== 'defensive'` | `aiOrderRaidArmy` + `aiOrderStrikeArmy` |
+
+Nothing reads `'offensive'` versus `'consolidating'`, so that half of the
+distinction costs nothing. What *is* lost is the defensive posture: **the AI can
+never stop ordering strike and raid armies**, however badly the campaign is going
+for it. A losing AI keeps pushing raids at the player's articulation points
+instead of consolidating. Before the first year tick the persisted default makes
+it briefly defensive; after that, never.
+
+*Fix shape:* three options, in increasing order of change —
+(a) have the battle-return block at l.1193 stash the verdict into `aiState` while
+it still has it, which keeps the decision at the one place that legitimately
+owns the key; (b) add the verdict to a persistent key the year tick can read;
+(c) drive momentum from something the tick can already see (cities gained or
+lost since the last tick), which removes the cross-page dependency entirely.
+**(a) is the smallest and matches `CLAUDE.md` §5 rule 5** — keep the decision at
+the producer. It needs a play-test either way, since it switches on a doctrine
+branch that has effectively never run.
+
 ## 3. S3 — fragile
 
 ### 3.1 The defence-win blue report is nested inside the enemy-index guard
@@ -788,8 +847,14 @@ verdict; only the two platform risks remain, and neither is a code defect.
 from the source:**
 
 - iOS Safari ITP can evict `localStorage` after 7 days, taking saves with it.
-  No mitigation exists in the file and none is cheap; export-to-file is the
-  only durable path the game offers. Worth a line in the save UI, not a fix.
+  **The game already mitigates this** — corrected 2026-12-26; the earlier note
+  here claimed no mitigation exists, and that was wrong. `ancient-map.html`
+  detects a coarse pointer and reveals `#sp-mobile-note` in the save panel
+  ("Saved games **may be deleted** automatically **unless you protect them**"),
+  with a Learn More overlay titled "Protecting Your Saves" that names Safari on
+  iPhone and iPad, and recommends Export (the file lands in the Files app, where
+  the browser cannot auto-delete it) and Add to Home Screen. Accepted platform
+  risk, already addressed in the UI. See §7.
 - Google satellite tiles are scraped with no API key and the attribution control
   hidden by CSS. A licensing exposure for the owner to weigh, with no technical
   remedy short of changing tile providers.
@@ -954,6 +1019,44 @@ This is the fourth member of the family `CLAUDE.md` §6 already names (the
 two-pass troop allocation, three copies) and should be fixed the same way: have
 `getAIFormations` return `{ placement, counts }` and let `startDrawTimer` use
 both.
+
+### 3.16 `meta.v` is stamped on every save and read by nothing
+**CONFIRMED 2026-12-26.** `ancient-map.html` / `index.html`
+Anchor: `if (!meta.v) meta.v = 1;` (**1 match** in the map; `if(!m.v)m.v=1;` in
+`index.html`)
+
+Both copies of the engine write `v:1` and both back-fill it on import. **No code
+anywhere reads it.** The slot format therefore has a version field but no version
+gate: a future schema change has nothing to branch on, and an old save will be
+restored into a new reader as if it were current.
+
+That is not hypothetical here — `lostCities` has *already* had a schema change
+(array → object, `CLAUDE.md` §5), and it is handled by sniffing the value's shape
+at five call sites rather than by the version field that exists for the purpose.
+
+*Fix shape:* either read it (`if (meta.v > CURRENT) refuse; if (meta.v < CURRENT)
+migrate`) or drop it. Leaving it stamped-but-unread is the worst of the three,
+because it reads like a guarantee.
+
+### 3.17 A failed autosave is silent
+**CONFIRMED 2026-12-26.** `ancient-map.html`
+Anchor: `ptlWriteSave('auto', 'Autosave');` (**1 match**)
+
+`ptlWriteSave` returns `false` on any failure — including a `localStorage`
+quota rejection, which its outer `try/catch` swallows. The manual path checks it:
+
+```js
+if(ptlWriteSave(id,(name.trim()||def))) render(); else alert('Could not save — browser storage may be full.');
+```
+
+`ptlAutoSave` discards the return. So once storage is full, the new-year autosave
+stops working and says nothing, while the player has every reason to believe the
+game is still protecting their progress. Three slots each holding a whole
+campaign snapshot makes the quota reachable on a long game, and the save panel's
+mobile note warns about *deletion*, not exhaustion.
+
+*Fix shape:* one line — surface the same message, or set a flag the save panel
+shows on its autosave row.
 
 ## 4. S4 — dead code and dead data
 
@@ -1329,6 +1432,8 @@ verification**. Kept so the same wrong conclusion is not re-derived.
 | `const W2 = W, H2 = H` is vestigial (battle) | **WRONG** — `W2` and `H2` are referenced throughout the renderer that declares them. A pointless alias, not dead code. |
 | `_terrainObjects.push(null)` in five renderers (battle) | **WRONG** — **0 occurrences**. All eight pushes take a real display object. |
 | `_drawSpearGfx`'s `frontShift` is vestigial (battle) | **WRONG** — it is read two lines later, in `const frontEdge = KIND_DIMS.melee.h / 2 + frontShift`. |
+| iOS ITP eviction has no mitigation in the file (map) | **WRONG** — mine, from pass 5, corrected 2026-12-26 during the save axis. `#sp-mobile-note` plus the "Protecting Your Saves" overlay is exactly the mitigation the note said was absent, and it is shown automatically on touch devices. Another instance of corollary 1: I asserted an absence without grepping for the thing. |
+| A save taken after a city capture loses `pendingTempleCaptureCity` (map) | **NOT A CROSS-SESSION KEY** — it looked like a deny-listed key with a year-tick consumer, which would make a save between the two lossy. It is not: the consumer sits in a `setTimeout(..., 60)` at the **end of the same `load` handler** that wrote it. The key is a same-page deferral ("until temple state is initialized"), consumed 60 ms later, and its deny-list row is correct. |
 | Five replenish implementations, one dead (map) | **OVERCOUNTED** — **two** engines, not five. `replenishOneFormation` and `replenishAllDamaged` are three-line wrappers over `partialReplenish`, and the fifth was the dead `conqueredCityRep*` path already at §4.1. The real finding is the player/AI divergence, now §3.14. |
 | Three disagreeing population formulas (map) | **OVERCOUNTED** — one canonical helper (`getEffectiveCityPop`, 24 callers) plus **two** hand-rolled display copies. The dev city editor, probably the third, calls the helper twice. The divergence is real and is now §2.15. |
 | `getTechEffects` relies on a hoisting guard (map) | **TRUE AND NECESSARY** — not a defect. `TEMPLES` / `TECH_TREES` / `templeList` are `var`-initialised after the function, so the three `typeof` tests are load-bearing for early callers. A *different* guard, `typeof getTechEffects === 'function'`, is the dead one; §6. |
@@ -1373,9 +1478,9 @@ phases 1 and 2 are done, and §7 is the evidence for that.
 
 | Phase | Work | Exit criterion | State |
 |---|---|---|---|
-| **0** | Verification tooling | A harness exists and runs green | ~~**done 2026-12-25**~~ — `tools/`, now 9 scenarios, 44 checks |
+| **0** | Verification tooling | A harness exists and runs green | ~~**done 2026-12-25**~~ — `tools/`, now 11 scenarios, 69 checks |
 | **1** | Resolve every UNVERIFIED lead. **No fixes.** | No UNVERIFIED entry left in §1–§5 | ~~**done 2026-12-25**~~ — 21 leads plus §3.7 and §3.8 resolved |
-| **2** | Audit the axes never audited | Each axis has entries or is cleared | **in progress** — axis 1 of 5 done |
+| **2** | Audit the axes never audited | Each axis has entries or is cleared | **in progress** — axes 1 and 2 of 5 done |
 | **3** | Fix, batched by verification scenario | Each batch green in the harness and played once | not started |
 | **4** | Fold what was learned back into `CLAUDE.md` | §4–§6 match the audited behaviour | continuous |
 
@@ -1407,7 +1512,7 @@ what §7 records. These five have never been exercised end to end:
 1. ~~**The handoff contract**~~ — **done 2026-12-26**; see below. The 34 `_PTL_SAVE_DENY` keys,
    `HANDOFF_KEYS`, the bfcache snapshot. `CLAUDE.md` §5 is the spec to audit
    against. The harness already covers a slice of this.
-2. **The save round trip** — save → export → import → load, including the
+2. ~~**The save round trip**~~ — **done 2026-12-26**; see below. Save → export → import → load, including the
    `lostCities` array-to-object migration and `ptlImportSave`'s divergent clamp
    (§3.10).
 3. **Combat correctness** — §2.1 first, since it governs the AI's whole view of
@@ -1452,6 +1557,36 @@ not re-derive them:
 - `defenseMode` is written to `sessionStorage` *and* passed as a URL param. Not
   a duplicate source of truth — the battle reads only the param, the map reads
   only the key — but the shared name invites one.
+
+#### Axis 2 — the save round trip: audited 2026-12-26
+
+Method: compare the two engine copies line by line, enumerate every key the map
+reads against the deny list in both directions, then **drive the real engine in
+the harness** rather than reasoning about it — write → read → mutate → restore →
+export → import, with 21 assertions on the result.
+
+**Found:** §2.17 (the AI's momentum and doctrine are constants — a
+producer/consumer ordering bug surfaced by the deny-list enumeration, and the
+most consequential find of the axis), §3.16 (`meta.v` stamped and never read) and
+§3.17 (a failed autosave is silent).
+
+**Corrected:** two claims of mine withdrawn to §7 — the iOS ITP risk *is*
+mitigated in the save panel, and `pendingTempleCaptureCity` is a same-load
+deferral rather than a cross-session key.
+
+**Cleared — checked and holding.** Two new harness scenarios pin most of it:
+
+| Claim | Result |
+|---|---|
+| A snapshot restores persistent state faithfully | **Holds**, measured. `s-save-roundtrip` seeds a Persian campaign at 472 BCE, writes slot1, mutates the live state, restores, and asserts 11 values came back — including that strings come back as the *same strings*, since the snapshot is `getItem`/`setItem` and JSON round-trips strings exactly. |
+| Transients never reach a slot, and never resurrect | **Holds.** `armyTroops`, `lastBattleResult`, `roadBattle` and `battleFormationReport` are all absent from `meta.data` and absent again after the restore, so no phantom battle resumes. |
+| Export → import preserves the slot key and meta shape | **Holds**, through a real `JSON.stringify` → `ptlImportSave` cycle: `ptl.save.slot2` written, `data.treasury` and `faction` intact. |
+| The `lostCities` array → object migration | **Holds**, measured by `s-lostcities-migration`: a legacy array is rewritten **in storage**, not just in memory, both names carry over with `null` years, and the migrated form is what reaches a save. |
+| The two engine copies stay identical | **Holds for 5 of 6 functions** — `_ptlSaveSlotKey`, `ptlReadSave`, `ptlAnySave`, `ptlRestoreSnapshot` and `ptlLoadSaveAndGo` match. §3.10's name clamp remains the single divergence. |
+| A hostile save name cannot inject | **Holds.** Both panels build every row with `createElement` + `textContent` and bind buttons with function references, so §3.10's missing clamp is a cosmetic hole, not a sibling of §1.3. `host.innerHTML=''` is a clear, not an insertion. |
+| `newGameSeed` is correctly excluded | **Holds.** Written by `index.html` on New Game, consumed one-shot, deny-listed — so a loaded save skips the Greek army seeding, which is the intent. |
+| Every key the map reads is written somewhere | **Holds**, both directions: zero orphan reads, and the seven keys the map writes without reading are all legitimately battle-side (`armyTroops`, `armyXp`, `enemyTroops`, `enemyXp`, `aiOverrideTroops`, `conqueredCityPop`, `techEffects`). |
+| Five `lostCities` readers handle both schema forms | **Four of five do** (`CLAUDE.md` said three — corrected). The fifth, in `aiHandleUprisings`, has no `Array.isArray` guard and would silently drop its write, because `JSON.stringify` discards properties set on an array. **Not reachable**: the init pass rewrites storage to the object form before any year tick can run, and the one writer that can emit an array (the conquest branch) runs *earlier in the same handler*. A latent trap like §3.11, not a live bug. |
 
 ### Phase 3 — fix batches
 
