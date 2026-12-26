@@ -264,6 +264,20 @@ consumers, and `blueStartStr` / `redStartStr` are its battle-start snapshots:
 3. the **AI's** `ownStrengthFrac` / `enemyStrengthFrac` (`_aiComputeBattleState`),
 4. `_startCountdown`'s initial snapshot.
 
+**Consumer 3 does not actually implement the formula — measured 2026-12-26.**
+`_aiComputeBattleState` diverges three ways: it applies **no `hp`/`maxHp`
+factor at all**, it **skips generals** while `_startCountdown`'s denominator
+counts them at `GENERAL_DMG` 20, and its null fallback is `s.dmg`, a field
+nothing in the file ever assigns. Measured on a `small` Persian garrison the
+AI reads `ownStrengthFrac` **0.5833 at full health with no losses**, still
+0.5833 with every unit at 1 hp, and 0.3958 when 3 of 8 die while the rest stay
+healthy — against a canonical 1.0000 / 0.0041 / 0.8125. So the AI is reading a
+different battle from the HUD and the rout check, in both directions. Do not
+reason about AI strength thresholds as if they track the bars; `AUDIT.md` §2.1
+has the trace, the numbers and a harness scenario (`s2-1-ai-strength-view`).
+There are **five** write sites of the formula, not four — `_aiScanWeakSector`
+carries a second copy of the AI's version.
+
 Note the distinction `_startCountdown` establishes: `blueStart`/`redStart` are
 **formation counts**; `blueStartStr`/`redStartStr` are **Σ damage**. The rout
 check uses the latter.
@@ -533,10 +547,16 @@ a real invariant in the code, not a design note.
   mercenary's hp / dmg / speed / armor. That single multiplication in
   `createUnit` is the only place mercenary weakness exists — nothing downstream
   re-checks mercenary status for combat strength.
-- **Engagement distance is inconsistent by class.** Melee uses OBB **edge**
-  distance; **cavalry and archers use raw centre distance**. The in-code comment
-  admits the fix was never applied to cavalry. The diagnostics overlay's
-  "cd-ready out-of-range" counter exists to measure the symptom.
+- **`isEngaged` means three different things, not one — measured 2026-12-26.**
+  Melee tests OBB **edge** distance and is correct by construction. Cavalry
+  tests raw centre against `CAVALRY_RANGE` 50 and so engages with **13–29 px of
+  open air** (contact is at 21–37 px). Archers test centre against their *shoot*
+  range — 210 px, **420 for slingers**, up to 630 buffed — so an archer is
+  "engaged" from across a 400 px no-man's land. The flag has ~50 readers that
+  cannot tell which meaning they got, and `getMoveTarget` is **not**
+  kind-filtered, so a move order to archers is largely inoperative. See
+  `AUDIT.md` §2.18; the `cd-ready out-of-range` counter exists to measure it and
+  the cavalry half of the fix was never applied.
 - **Damage is applied in two different ways.** Melee queues hits into `_hits` and
   flushes them; **cavalry and the general apply damage immediately**, making
   their strikes frame-order dependent.
@@ -544,7 +564,11 @@ a real invariant in the code, not a design note.
   (lightning) and the shout push code sidestep the 13-stage pipeline — bolt kills
   credit no `_formationKills` (so no XP and no results apportionment) and never
   appear in `_battleStats`. `_applyShoutPushes` also bypasses `moveUnit`, so it
-  ignores `isBlocked` and the field clamp.
+  skips `isBlocked` — which **is** the field clamp, bundled with `inCityStrip`,
+  `geoBlockedAt` and `geoImpassableWaterAt`, so one skipped call drops all four.
+  The bolt path also ignores **armor**, making `boltFromAbove` 2.5× stronger
+  against a hoplite and 4× against an Alexandrian than its nominal 20 damage.
+  `AUDIT.md` §2.19 and §3.18.
 - **`_formationKills` is measured in HP, not bodies.** The map's
   `floor(kills/50)` XP and `killed × 4` spoils are therefore HP-denominated, and
   the results panel's "Killed" column is a *proportional estimate* apportioned by
@@ -603,7 +627,8 @@ Change one, change the other:
 Beyond these marked duplicates, the following are *unmarked* repetitions found
 while reading, and are the likeliest places for a change to be applied once and
 missed elsewhere: five army-marker geometry copies and five capital hard-codings
-in the map; four implementations of the Σ(dmg × hpFrac) strength formula; the
+in the map; five write sites of the Σ(dmg × hpFrac) strength formula, three of
+which agree and two of which are the AI's own divergent copy (§2.1); the
 7×-copied per-renderer territory tint + vignette; the 7×-copied slinger volley
 block.
 
@@ -801,8 +826,11 @@ statements:
 - the **gold `#s` button** opens `initBattleStats` / `refreshStatsPanel`
   (Dealt / Taken / DPS / Hit% per class) — the built-in balance-debugging tool;
 - the **`D` key** toggles the five debug overlays, including the engagement
-  readout whose own comments name the author's two standing suspicions (an
-  `_hw`/`_hh` swap, and OBB extents exceeding `MELEE_RANGE`).
+  readout. Its comments name two standing suspicions, and **both are now
+  settled**: the `_hw`/`_hh` swap was the *old* bug and the extent cache above
+  it records the fix (measured: melee `_hw` 12.5 / `_hh` 26.5, matching the
+  visible 25×53 block, not rotated) — that comment is stale, `AUDIT.md` §6. OBB
+  extents exceeding `MELEE_RANGE` is real and is the basis of §2.18.
 
 Before claiming a change works, say what was actually verified — a grep-verified
 edit is not a played-through battle, and the two failure modes are different.
@@ -827,8 +855,12 @@ reference material rather than working instructions, and keeping it out of this
 file keeps the per-session context cost down. **`AUDIT.md` §8 holds the agreed
 audit plan**: five phases, fixing deliberately deferred to phase 3 until the
 register is trustworthy. **Phases 0 and 1 are done** (the harness in `tools/`,
-and every lead resolved); **phase 2 is next** — five axes never exercised end to
-end, listed in §8 in the order to take them.
+and every lead resolved). **Phase 2 is in progress:** of its five axes, 1 (the
+handoff contract), 2 (the save round trip) and 3 (combat correctness) are
+audited — each with its own record in §8 naming what it found and what it
+corrected. **Axes 4 (the year tick) and 5 (the tutorial spine) remain**, plus one
+axis-3 lead left open: melee queues hits into `_hits` while cavalry and the
+general apply damage immediately.
 
 `AUDIT.md` groups findings by severity (S1 breaks play → S4 cleanup), marks each
 `CONFIRMED` / `UNVERIFIED` / `HARMLESS` / `FIXED`, and locates every one with a
