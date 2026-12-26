@@ -430,6 +430,108 @@ var SCENARIOS = [
         expr: 'window.__hurt.ownStrengthFrac < window.__full.ownStrengthFrac', expect: true,
         known: 'AUDIT §2.1(b) - no health weighting; the reading does not move until units die' }
     ]
+  },
+  /* ── AUDIT §1.4 — the year latch does not survive a reload ──────────────────
+     Seeds the orbit angle INSIDE the crossing window (269.4, 270.6), which is
+     exactly where showNewYearReport leaves it: the firing frame writes the
+     in-window angle to orbitAngle, autosaves, then stops time. crossedTop has
+     no storage key, so on the next load the very first running frame re-fires
+     the year.
+
+     waitFor is the only place a scenario can wait, so the ACTION lives there:
+     the first poll starts time, later polls return true once ~1.2s has passed
+     AND the angle has actually moved. That last conjunct matters — if rAF never
+     ticks (a throttled headless frame), waitFor times out and the scenario is
+     reported as an ERROR rather than silently claiming the defect is fixed. */
+  {
+    id: 's1-4-year-double-advance',
+    title: 'A reload with the orbit angle inside the crossing window costs a year',
+    covers: ['AUDIT §1.4', 'CLAUDE.md §3 (the year tick)'],
+    session: { playerSide: 'greece', mapYear: 490, orbitAngle: 269.6 },
+    url: 'ancient-map.html',
+    waitFor: 'typeof map !== "undefined" && typeof window.toggleTime === "function"' +
+             ' && (window.__ytT0 || (window.__ytT0 = (window.toggleTime(), Date.now())))' +
+             ' && (Date.now() - window.__ytT0) > 1200' +
+             ' && parseFloat(sessionStorage.getItem("orbitAngle")) !== 269.6',
+    setup:
+      'if (window.isTimeRunning && window.isTimeRunning()) window.toggleTime();' +
+      'window.__ytYear   = sessionStorage.getItem("mapYear");' +
+      'window.__ytAngle  = parseFloat(sessionStorage.getItem("orbitAngle"));' +
+      'window.__ytReport = window.lastYearReport ? window.lastYearReport.year : null;',
+    checks: [
+      /* Control, inline: 1.2s is ~70 frames at 0.4 deg each, nowhere near a full
+         orbit, so the window is the only way the year could have moved. */
+      { name: 'no full orbit elapsed (so only the window could fire)',
+        expr: 'window.__ytAngle > 269.6 && window.__ytAngle < 330', expect: true },
+      { name: 'the year did not advance from an in-window restored angle',
+        expr: 'window.__ytYear', expect: '490' },
+      { name: 'no new-year report was generated',
+        expr: 'window.__ytReport', expect: null }
+    ]
+  },
+
+  /* The other half of 1.4: suppressing a re-fire must not suppress a REAL
+     crossing. Seeded just OUTSIDE the window (268.9, window opens at 269.4),
+     so the latch starts false and the year is owed. showNewYearReport stops
+     time at the boundary, so at most one crossing can land in the budget.
+     waitFor has no time-based escape on purpose: a runner starved of
+     animation frames (a hidden tab) then ERRORS rather than reporting a red
+     FAIL for a clock it never let run. Two frames at 0.4 deg are enough. */
+  {
+    id: 's1-4-year-still-advances',
+    title: 'A genuine top crossing still advances the year and stops time',
+    covers: ['AUDIT §1.4', 'CLAUDE.md §3 (the year tick)'],
+    session: { playerSide: 'greece', mapYear: 490, treasury: 100000, taxRate: 8, orbitAngle: 268.9 },
+    url: 'ancient-map.html',
+    waitFor: 'typeof map !== "undefined" && typeof window.toggleTime === "function"'
+             + ' && (window.__yaT0 || (window.__yaT0 = (window.toggleTime(), Date.now())))'
+             + ' && sessionStorage.getItem("mapYear") !== "490"',
+    setup:
+      'window.__yaRunning = !!(window.isTimeRunning && window.isTimeRunning());'
+      + 'if (window.__yaRunning) window.toggleTime();'
+      + 'window.__yaYear   = sessionStorage.getItem("mapYear");'
+      + 'window.__yaAngle  = parseFloat(sessionStorage.getItem("orbitAngle"));'
+      + 'window.__yaReport = window.lastYearReport ? window.lastYearReport.year : null;',
+    checks: [
+      { name: 'the clock actually ran (frames were delivered)',
+        expr: 'window.__yaAngle >= 269.4', expect: true },
+      { name: 'the year advanced on a real crossing',
+        expr: 'window.__yaYear', expect: '489' },
+      { name: 'the tick ran and produced a report',
+        expr: 'window.__yaReport', expect: 489 },
+      { name: 'showNewYearReport paused time at the boundary',
+        expr: 'window.__yaRunning', expect: false }
+    ]
+  },
+
+  /* 3.19: the player's income must be drawn from THIS year's population, the
+     same basis aiYearTick has always read live through getEffectiveCityPop.
+     calcIncome is floor(pop * 3 * tax/100) and both tech multipliers are
+     permanently inert (§2.14), so the expected figure is computable here. */
+  {
+    id: 's3-19-tax-basis',
+    title: "Player income is charged on this year's population, not last year's",
+    covers: ['AUDIT §3.19'],
+    session: { playerSide: 'greece', difficulty: 'normal', mapYear: 499, treasury: 100000, taxRate: 8 },
+    url: 'ancient-map.html',
+    waitFor: 'typeof map !== "undefined" && typeof window.onYearAdvance === "function"',
+    setup:
+      'window.onYearAdvance();'
+      + 'if (window.isTimeRunning && window.isTimeRunning()) window.toggleTime();'
+      + 'var r = window.lastYearReport || {};'
+      + 'window.__tb = { income: r.incomeGold, pop: r.totalPop, growth: r.popGrowth,'
+      + '  post: Math.floor(r.totalPop * 3 * 8 / 100),'
+      + '  pre:  Math.floor((r.totalPop - r.popGrowth) * 3 * 8 / 100) };',
+    checks: [
+      { name: 'the tick produced a report with population growth',
+        expr: 'window.__tb.growth > 0 && window.__tb.pop > 0', expect: true },
+      { name: 'income is charged on the post-growth population',
+        expr: 'window.__tb.income === window.__tb.post', expect: true },
+      { name: 'income is NOT charged on the pre-growth population',
+        expr: 'window.__tb.income === window.__tb.pre', expect: false },
+      { name: "report totalPop is not double-counting this year's growth",
+        expr: 'window.__tb.pop > window.__tb.growth', expect: true }
+    ]
   }
 ];
 

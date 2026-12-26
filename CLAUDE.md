@@ -30,7 +30,7 @@ the game does not reference it. See `tools/README.md` and §9.
 | `ancient-map.html` | 931 KB | 17,818 | **The campaign layer** |
 | `line-battle.html` | 897 KB | 17,794 | **The battle layer** |
 | `icons/` | — | — | `apple-touch-icon.png`, `icon-192.png`, `icon-512.png`, `icon-512-maskable.png` |
-| `tools/` | 54 KB | 1,099 | **Audit harness** - static server, browser scenario runner, headless CI runner. Not part of the game; see `tools/README.md` |
+| `tools/` | 64 KB | 1,252 | **Audit harness** - static server, browser scenario runner, headless CI runner. Not part of the game; see `tools/README.md` |
 | `.github/` | 2.7 KB | 63 | One Actions workflow: runs the harness on every push |
 | `.gitattributes` | 66 B | — | `* text=auto` |
 
@@ -145,7 +145,12 @@ Roughly in file order:
   general's circle may revive some of it; `AUDIT.md` §2.14 has the enumeration.
   Do not "restore" a missing economy tech on the assumption it was lost.
 
-- **Year tick** (~l.12011–12370) — economy, desertion, uprisings, new-year report.
+- **Year tick** (~l.12011–12370) — population growth, economy, desertion,
+  uprisings, new-year report. **Growth runs first, before `getEmpireStats()`**,
+  so the player's income and arms are drawn from this year's population — the
+  same basis `aiYearTick` has always read live (fixed 2026-12-26, `AUDIT.md`
+  §3.19). Do not move it back below the economy: that silently reverts the
+  player to last year's population while leaving the AI on this year's.
 - **Save engine + tutorial** (~l.14741–17300) — see §6.
 - **Endgame** (~l.17296+) — capital capture victory/defeat.
 
@@ -157,6 +162,22 @@ the year over a fixed ~900 frames, so campaign pacing is frame-rate dependent �
 a 120 Hz display runs the campaign at double speed. `orbitAngle` is written to
 sessionStorage every frame. The battle layer, by contrast, is fully delta-time
 driven with a clamped timestep.
+
+**The year fires on an angle crossing, and the de-bounce latch is derived from
+the angle, not stored — fixed 2026-12-26.** `mapYear--` runs when the orbit
+angle enters `270 ± SPEED*1.5`, de-bounced by a `crossedTop` flag. `orbitAngle`
+persists in sessionStorage; **`crossedTop` has no storage key of its own**, and
+defaulting it to `false` on load cost a year on *every* save load — because the
+firing frame writes the in-window angle, then `showNewYearReport` autosaves
+*and stops time*, so every save the game takes is parked inside the window.
+`crossedTop` is now `nearTopAt(angle)`: an in-window angle in storage always
+means that crossing has already been counted, because the angle is written
+every frame **before** the `nearTop` test and the first in-window frame fires.
+`AUDIT.md` §1.4 has the trace, the measurements and why deriving beats a stored
+flag. Two harness scenarios guard it, and the second one matters most:
+`s1-4-year-still-advances` asserts that a **real** crossing still fires, which
+is the regression a careless latch fix causes. Anything that reads or writes
+`orbitAngle` must keep the latch derived from it.
 
 ---
 
@@ -856,11 +877,14 @@ file keeps the per-session context cost down. **`AUDIT.md` §8 holds the agreed
 audit plan**: five phases, fixing deliberately deferred to phase 3 until the
 register is trustworthy. **Phases 0 and 1 are done** (the harness in `tools/`,
 and every lead resolved). **Phase 2 is in progress:** of its five axes, 1 (the
-handoff contract), 2 (the save round trip) and 3 (combat correctness) are
-audited — each with its own record in §8 naming what it found and what it
-corrected. **Axes 4 (the year tick) and 5 (the tutorial spine) remain**, plus one
-axis-3 lead left open: melee queues hits into `_hits` while cavalry and the
-general apply damage immediately.
+handoff contract), 2 (the save round trip), 3 (combat correctness) and 4 (the
+year tick) are audited — each with its own record in §8 naming what it found and
+what it corrected. **Axis 5 (the tutorial spine) remains**, plus one axis-3 lead
+left open: melee queues hits into `_hits` while cavalry and the general apply
+damage immediately. **Phase 3 has begun out of band:** §1.4 and §3.19 were
+pulled forward and fixed on 2026-12-26 at the owner's direction — §1.4 because
+it is a save-integrity defect live on the published build. The batches in §8
+are otherwise untouched.
 
 `AUDIT.md` groups findings by severity (S1 breaks play → S4 cleanup), marks each
 `CONFIRMED` / `UNVERIFIED` / `HARMLESS` / `FIXED`, and locates every one with a
@@ -900,6 +924,11 @@ S1 status:
    `<` and `>` at the map's parse choke point; do not undo that in favour of
    per-site escaping, and remember that several consumers use `textContent`.
    Guarded by two harness scenarios, one of them for benign names.
+4. ~~Loading any save costs a year~~ — **fixed 2026-12-26** (§1.4), after
+   being reproduced end to end through the game's own save/load. `crossedTop`
+   is derived from the restored `orbitAngle` rather than defaulting to
+   `false`. Guarded by two harness scenarios — one for the suppression, one
+   for the crossing that must **still** fire.
 
 The owner has settled the AI-economy scope: the AI gets the player's **full
 arrears-and-desertion model** (§2.2), and **temple building stays where it is in

@@ -12079,6 +12079,49 @@ function troopIconSVG(sub, px) {
     var treasury = parseInt(sessionStorage.getItem('treasury')     || '100000', 10);
     var taxRate  = parseInt(sessionStorage.getItem('taxRate')      || '8',      10);
     var totalArmsStored = parseInt(sessionStorage.getItem('advancedArms') || '0', 10);
+    // AUDIT.md 3.19 - population growth is applied BEFORE getEmpireStats()
+    // so the player is taxed, and produces arms, on this year's population.
+    // aiYearTick reads population live through getEffectiveCityPop, so it
+    // always saw the post-growth figure; running growth first is what puts
+    // both sides on the same basis. Growth depends only on taxRate,
+    // capturedCities and neutralCities, none of which anything between here
+    // and its old position touches, so moving it up changes growth itself
+    // not at all - only the population the player's income is drawn from.
+    // Population growth — applied via cityPopReductions (negative = growth).
+    // Player cities grow at the player's tax rate; enemy cities grow at the AI's.
+    var bRatePlayer = calcBirthRate(taxRate,     playerSide)  / 100;
+    var bRateEnemy  = calcBirthRate(AI_TAX_RATE, getAiSide()) / 100;
+    var nativeCities = playerSide === 'greece' ? GREEK_NATIVE : PERSIAN_NATIVE;
+    var enemyNativeG = playerSide === 'greece' ? PERSIAN_NATIVE : GREEK_NATIVE;
+    var playerCityNames = nativeCities.concat(
+      capturedCities.filter(function(n){ return nativeCities.indexOf(n) < 0; })
+    );
+    var enemyCityNames = enemyNativeG.filter(function(n){ return capturedCities.indexOf(n) < 0; });
+    // Neutral (in-revolt) cities are inert — no population growth for either side.
+    if (neutralCities.length) {
+      playerCityNames = playerCityNames.filter(function(n){ return neutralCities.indexOf(n) < 0; });
+      enemyCityNames  = enemyCityNames.filter(function(n){ return neutralCities.indexOf(n) < 0; });
+    }
+    var _playerPopGrowth = 0;
+    playerCityNames.forEach(function(name) {
+      var pop    = getEffectiveCityPop(name);
+      var growth = Math.floor(pop * bRatePlayer); // negative when birth rate < 0 (high taxes)
+      if (growth !== 0) {
+        _playerPopGrowth += growth;
+        cityPopReductions[name] = (cityPopReductions[name] || 0) - growth;
+        refreshCityMarker(name);
+      }
+    });
+    enemyCityNames.forEach(function(name) {
+      var pop    = getEffectiveCityPop(name);
+      var growth = Math.floor(pop * bRateEnemy);
+      if (growth !== 0) {
+        cityPopReductions[name] = (cityPopReductions[name] || 0) - growth;
+        refreshCityMarker(name);
+      }
+    });
+    sessionStorage.setItem('cityPopReductions', JSON.stringify(cityPopReductions));
+
     var stats    = getEmpireStats();
     // ── Economy & unpaid-salary desertion (Model 2) ───────────────────────
     // Sequence per year-end:
@@ -12161,41 +12204,6 @@ function troopIconSVG(sub, px) {
     sessionStorage.setItem('treasury',     treasury);
     sessionStorage.setItem('advancedArms', totalArmsStored);
 
-    // Population growth — applied via cityPopReductions (negative = growth).
-    // Player cities grow at the player's tax rate; enemy cities grow at the AI's.
-    var bRatePlayer = calcBirthRate(taxRate,     playerSide)  / 100;
-    var bRateEnemy  = calcBirthRate(AI_TAX_RATE, getAiSide()) / 100;
-    var nativeCities = playerSide === 'greece' ? GREEK_NATIVE : PERSIAN_NATIVE;
-    var enemyNativeG = playerSide === 'greece' ? PERSIAN_NATIVE : GREEK_NATIVE;
-    var playerCityNames = nativeCities.concat(
-      capturedCities.filter(function(n){ return nativeCities.indexOf(n) < 0; })
-    );
-    var enemyCityNames = enemyNativeG.filter(function(n){ return capturedCities.indexOf(n) < 0; });
-    // Neutral (in-revolt) cities are inert — no population growth for either side.
-    if (neutralCities.length) {
-      playerCityNames = playerCityNames.filter(function(n){ return neutralCities.indexOf(n) < 0; });
-      enemyCityNames  = enemyCityNames.filter(function(n){ return neutralCities.indexOf(n) < 0; });
-    }
-    var _playerPopGrowth = 0;
-    playerCityNames.forEach(function(name) {
-      var pop    = getEffectiveCityPop(name);
-      var growth = Math.floor(pop * bRatePlayer); // negative when birth rate < 0 (high taxes)
-      if (growth !== 0) {
-        _playerPopGrowth += growth;
-        cityPopReductions[name] = (cityPopReductions[name] || 0) - growth;
-        refreshCityMarker(name);
-      }
-    });
-    enemyCityNames.forEach(function(name) {
-      var pop    = getEffectiveCityPop(name);
-      var growth = Math.floor(pop * bRateEnemy);
-      if (growth !== 0) {
-        cityPopReductions[name] = (cityPopReductions[name] || 0) - growth;
-        refreshCityMarker(name);
-      }
-    });
-    sessionStorage.setItem('cityPopReductions', JSON.stringify(cityPopReductions));
-
     aiYearTick();
 
     // Award +1 XP per year to every formation (player and enemy)
@@ -12240,7 +12248,7 @@ function troopIconSVG(sub, px) {
       popGrowth:     _playerPopGrowth,
       totalGold:     treasury,                       // treasury after net gold applied
       totalArms:     totalArmsStored,                // stockpile after this year's production
-      totalPop:      stats.totalPop + _playerPopGrowth, // empire population after this year's change
+      totalPop:      stats.totalPop,                // already post-growth (3.19) - do NOT re-add _playerPopGrowth
       uprisings:     _uprisings,                     // cities that newly revolted this year
       neutralCities: neutralCities.slice(),          // ALL cities currently in revolt
       salaryArrears:    _newArrears,          // gold owed heading into next year
@@ -13352,8 +13360,29 @@ input[type="range"]:focus-visible::-webkit-slider-thumb { box-shadow:0 0 0 2px r
   var TOP_ANGLE    = 270;
   var CROSS_WINDOW = SPEED * 1.5;
 
+  // The crossing window always contains at least one frame (1.5 x SPEED each
+  // side), so two or three consecutive frames test true and the latch below
+  // de-bounces them. Shared by the restore and the per-frame test so the two
+  // can never disagree.
+  function nearTopAt(a) {
+    return Math.abs(a - TOP_ANGLE) < CROSS_WINDOW ||
+           Math.abs(a - TOP_ANGLE + 360) < CROSS_WINDOW;
+  }
+
   var angle       = parseFloat(sessionStorage.getItem('orbitAngle') || '0');
-  var crossedTop  = false;
+  // AUDIT.md 1.4 - the latch is DERIVED from the restored angle, never
+  // defaulted to false. orbitAngle persists in sessionStorage and survives
+  // both a save/load and the map-battle-map reload; crossedTop has no storage
+  // key of its own. A persisted in-window angle always means that crossing
+  // has already been counted: orbitAngle is written every frame BEFORE the
+  // nearTop test and the first in-window frame fires, so storage can never
+  // hold an in-window angle whose year is still owed. That matters because
+  // the firing frame autosaves (showNewYearReport calls ptlAutoSave on its
+  // first line) and then stops time, so EVERY save the game takes is parked
+  // inside the window - defaulting to false re-fired the whole year tick on
+  // the first frame after any load. Do not replace this with a stored flag:
+  // deriving it also repairs saves that were already written in-window.
+  var crossedTop  = nearTopAt(angle);
   var timeRunning = false;
   var pileLevel   = 0;   // 0→0.5 max; drives both bottom fill and top drain symmetrically
 
@@ -13409,8 +13438,7 @@ input[type="range"]:focus-visible::-webkit-slider-thumb { box-shadow:0 0 0 2px r
       angle = (angle + SPEED) % 360;
       sessionStorage.setItem('orbitAngle', angle);
       // Year tick at 12 o'clock crossing
-      var nearTop = Math.abs(angle - TOP_ANGLE) < CROSS_WINDOW ||
-                    Math.abs(angle - TOP_ANGLE + 360) < CROSS_WINDOW;
+      var nearTop = nearTopAt(angle);
       if (nearTop && !crossedTop) {
         crossedTop = true;
         mapYear--;
