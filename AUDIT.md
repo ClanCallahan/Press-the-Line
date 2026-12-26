@@ -166,26 +166,84 @@ the whole class is closed rather than site-by-site.
 
 ## 2. S2 — silently wrong
 
-### 2.1 The AI scores subtype-less units as zero strength
-**CONFIRMED.** `line-battle.html`
-Anchor: `(s.unitDmg != null ? s.unitDmg : s.dmg) || 0` (**2 matches**, both in
-`_aiComputeBattleState`)
+### 2.1 The AI's strength view diverges from the canonical metric three ways
+**CONFIRMED — rewritten 2026-12-26 (axis 3).** Was narrower than the truth, and
+mislocated one of its two anchors. `line-battle.html`
+Anchor: `(s.unitDmg != null ? s.unitDmg : s.dmg) || 0` (**2 matches** — one in
+`_aiComputeBattleState`, one in `_aiScanWeakSector`. The earlier entry put both
+in the former.)
 
-`CLAUDE.md` §4 names Σ(`unitDmg` × hp/maxHp) as the canonical strength metric
-with four consumers. Three of them fall back to the class default
-(`MELEE_DMG` / `ARCHER_DMG` / `CAVALRY_DMG` / `GENERAL_DMG`) when `unitDmg` is
-null — anchors `function unitDmgRating(s)` and `function _startDmg(s)`. The
-AI's copy falls back to **`s.dmg`**, a field `createUnit` never sets (it sets
-`unitDmg`), so `|| 0` yields zero.
+`CLAUDE.md` §4 names Σ(`unitDmg` × hp/maxHp) over alive units as the canonical
+strength metric and lists four consumers. Three agree with each other. The AI's
+copy differs in **three independent ways**, and the two that matter most in
+practice were missed.
 
-The comment above `unitDmgRating` states the requirement the AI copy breaks:
-"Must match the rout check … Falls back to class defaults for legacy/free-play
-spawns."
+**(a) The `s.dmg` fallback is always zero — but narrow.**
+`unitDmg` has exactly one writer (anchor `unitDmg: _st ? _st.dmg * _mercMul : null`)
+and **`s.dmg` is never assigned anywhere in the file** — zero matches for a write
+to `.dmg`. So the fallback collapses to `0` whenever `unitDmg` is null, which is
+whenever `createUnit` is given no subtype or an unknown one
+(anchor `const _st = (subtype && UNIT_STATS[subtype])`).
 
-*Failure:* in any battle containing units spawned without a subtype
-(free-play / sandbox), the HUD bars and the rout check see real strength while
-the AI sees zero on both sides. Its order state machine, fallback threshold and
-flank decisions all run on that wrong view.
+Five of the six `createUnit` call sites pass no subtype: the three general spawns
+and the two inside `spawnRedTroops`. The generals are irrelevant here because
+both AI copies skip them (see (c)). `spawnRedTroops` fires only under
+`if (!_redHasJobs)` — the AI enqueued nothing — so this is a genuine fallback
+path, not the normal flow. **In that path it is total:** every team-B unit reads
+0, so `ownStrengthFrac` is 0 from the first frame and the AI believes it has
+already been annihilated.
+
+**(b) No health weighting at all — every battle.**
+`aStr += dmg` and `bStr += dmg`, with no `hp / maxHp` factor anywhere in the
+loop. The rout check and `strengthScore` both multiply by `hpFrac`; `_startDmg`
+correctly does not, being a full-health snapshot taken once. So the AI's fraction
+is a **survivor-count ratio, not a strength ratio**: it does not move as units
+are wounded, only as they die.
+
+**(c) Generals sit in the denominator but not the numerator — every battle.**
+`_aiComputeBattleState` skips `s.kind === 'general'`. `_startDmg`, which produces
+`blueStartStr` / `redStartStr`, has **no kind filter** and an explicit
+`GENERAL_DMG` branch. Both generals are `soldiers.push`-ed, and `_startCountdown`
+is called from `_finishSpawn`, which runs only once the deferred spawn queue has
+drained — so both are alive and counted in the denominator. `GENERAL_DMG` is
+**20**, four times the strongest cavalry subtype (`heavyCav` 10), so the
+fractions start well below 1.0 with zero casualties.
+
+Measured starting `ownStrengthFrac` for a Persian garrison, using real
+`UNIT_STATS` damage (saparabara 3 / skirmisher 4 / medianCav 5) and the
+`MAP_TROOP_COUNTS` tiers:
+
+| tier | army Σ dmg | + general | start `own` |
+|---|---|---|---|
+| small (5/2/1) | 28 | 48 | **0.583** |
+| medium (10/5/3) | 65 | 85 | 0.765 |
+| large (16/7/4) | 96 | 116 | 0.828 |
+| massive (28/12/8) | 172 | 192 | 0.896 |
+
+*Failure:* the charge gate is `en <= chargeEnemyMax && own >= chargeOwnMin`.
+Because (c) depresses `own` and `en` alike, it helps the `en` half of the gate
+and hurts the `own` half; the `own` half is the binding one. Thresholds are
+doctrine- and jitter-dependent, so this is **tier- and faction-specific, not
+universal** — but it is real at both ends:
+
+- A **Greek** AI (`chargeOwnStrengthMin` 0.70) defending a small city starts at
+  about 0.69 (hoplite 6 / toxotai 5 / hippeus 4 → 44, + 20) and **can never
+  reach the charge branch**, at full health, having taken no losses at all.
+- A **Persian** AI (0.50 base) clears a small city at 0.583 — but the per-battle
+  jitter variants span 0.38–0.80 and `_jitterVal` clamps to 0.30–0.90, so some
+  rolls are locked out the same way.
+
+Separately, (b) means that once melee is joined the AI's self-estimate stops
+tracking its condition: a wounded-but-unbroken army reads as intact, while the
+HUD bars and the rout check — which the HUD's own comment says *must* match —
+fall continuously. The AI is the only one of the four consumers reading a
+different battle.
+
+*Note on scope.* (a) is the claim the register has carried since pass 2 and is
+the least consequential of the three. (b) and (c) were found only by reading the
+whole loop and tracing `blueStartStr` / `redStartStr` back to their producer —
+`AUDIT.md` §7 corollary again: one grep hit on the anchor shows the fallback,
+not the formula around it.
 
 ### 2.2 An AI salary shortfall is forgiven instead of becoming arrears
 **CONFIRMED, scope corrected twice (2026-12-24, 2026-12-25).** `ancient-map.html`
