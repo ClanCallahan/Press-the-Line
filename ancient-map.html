@@ -599,6 +599,29 @@ window.addEventListener('load', function() {
   var capturedCities = JSON.parse(sessionStorage.getItem('capturedCities') || '[]');
   var slavedCities   = JSON.parse(sessionStorage.getItem('slavedCities')   || '[]');
   var erasedCities   = JSON.parse(sessionStorage.getItem('erasedCities')   || '{}'); // {origName: {newName, history}}
+  // Erased-city names and histories are free text the player types into the
+  // battle layer's conquest panel, and they reach several innerHTML
+  // interpolation sites (city popups, the city table, every cityDisplayName
+  // consumer). They are also PERSISTENT state, so they ride inside an exported
+  // save file - opening someone else's save would otherwise run whatever markup
+  // it carried. Stripping < and > here, at the single point every reader goes
+  // through, makes a tag impossible to form and closes the whole class.
+  // Stripped rather than escaped because several consumers use textContent and
+  // would display the entities literally. Re-applied at the conquest write site
+  // in the battle-return block, which runs after this parse.
+  function sanitizeErasedText(s) { return String(s == null ? '' : s).replace(/[<>]/g, ''); }
+  (function() {
+    var _dirty = false;
+    Object.keys(erasedCities).forEach(function(k) {
+      var e = erasedCities[k]; if (!e) return;
+      var n = sanitizeErasedText(e.newName), h = sanitizeErasedText(e.history);
+      if (n !== e.newName || h !== e.history) _dirty = true;
+      e.newName = n; e.history = h;
+    });
+    // Write the cleaned object back, so a payload that arrived in an imported
+    // save is not carried forward into the next save this session takes.
+    if (_dirty) sessionStorage.setItem('erasedCities', JSON.stringify(erasedCities));
+  })();
   var armies         = JSON.parse(sessionStorage.getItem('armies')          || '[]');
   var cityPopReductions = JSON.parse(sessionStorage.getItem('cityPopReductions') || '{}');
   // ── Multi-city levy state ─────────────────────────────────────────────────
@@ -1230,8 +1253,9 @@ function troopIconSVG(sub, px) {
       if (slavedCities.indexOf(attackedCity) < 0) slavedCities.push(attackedCity);
       sessionStorage.setItem('slavedCities', JSON.stringify(slavedCities));
     } else if (conquestAction === 'erase') {
-      var newName = sessionStorage.getItem('conquestNewName') || attackedCity;
-      var newHistory = sessionStorage.getItem('conquestHistory') || '';
+      // sanitizeErasedText: see the erasedCities parse near the top of the file.
+      var newName = sanitizeErasedText(sessionStorage.getItem('conquestNewName') || attackedCity);
+      var newHistory = sanitizeErasedText(sessionStorage.getItem('conquestHistory') || '');
       erasedCities[attackedCity] = { newName: newName, history: newHistory };
       sessionStorage.setItem('erasedCities', JSON.stringify(erasedCities));
     }
