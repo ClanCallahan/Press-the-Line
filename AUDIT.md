@@ -167,16 +167,17 @@ the whole class is closed rather than site-by-site.
 ## 2. S2 — silently wrong
 
 ### 2.1 The AI's strength view diverges from the canonical metric three ways
-**CONFIRMED — rewritten 2026-12-26 (axis 3).** Was narrower than the truth, and
-mislocated one of its two anchors. `line-battle.html`
+**CONFIRMED — rewritten and MEASURED 2026-12-26 (axis 3).** Was narrower than the
+truth, mislocated one of its two anchors, and had the general mechanism wrong.
+`line-battle.html`
 Anchor: `(s.unitDmg != null ? s.unitDmg : s.dmg) || 0` (**2 matches** — one in
 `_aiComputeBattleState`, one in `_aiScanWeakSector`. The earlier entry put both
 in the former.)
 
 `CLAUDE.md` §4 names Σ(`unitDmg` × hp/maxHp) over alive units as the canonical
 strength metric and lists four consumers. Three agree with each other. The AI's
-copy differs in **three independent ways**, and the two that matter most in
-practice were missed.
+copy differs in **three independent ways**, and the two that matter most were
+missed for three passes.
 
 **(a) The `s.dmg` fallback is always zero — but narrow.**
 `unitDmg` has exactly one writer (anchor `unitDmg: _st ? _st.dmg * _mercMul : null`)
@@ -185,13 +186,13 @@ to `.dmg`. So the fallback collapses to `0` whenever `unitDmg` is null, which is
 whenever `createUnit` is given no subtype or an unknown one
 (anchor `const _st = (subtype && UNIT_STATS[subtype])`).
 
-Five of the six `createUnit` call sites pass no subtype: the three general spawns
-and the two inside `spawnRedTroops`. The generals are irrelevant here because
-both AI copies skip them (see (c)). `spawnRedTroops` fires only under
-`if (!_redHasJobs)` — the AI enqueued nothing — so this is a genuine fallback
-path, not the normal flow. **In that path it is total:** every team-B unit reads
-0, so `ownStrengthFrac` is 0 from the first frame and the AI believes it has
-already been annihilated.
+Of the six `createUnit` call sites, two pass no subtype and reach the body: both
+are inside `spawnRedTroops`, which fires only under `if (!_redHasJobs)` — the AI
+enqueued nothing. So this is a genuine fallback path, not the normal flow.
+**In that path it is total:** every team-B unit reads 0, so `ownStrengthFrac` is
+0 from the first frame and the AI believes it has already been annihilated.
+(Three further call sites pass `'general'`, but those never reach the body — see
+(c).)
 
 **(b) No health weighting at all — every battle.**
 `aStr += dmg` and `bStr += dmg`, with no `hp / maxHp` factor anywhere in the
@@ -206,19 +207,38 @@ are wounded, only as they die.
 `GENERAL_DMG` branch. Both generals are `soldiers.push`-ed, and `_startCountdown`
 is called from `_finishSpawn`, which runs only once the deferred spawn queue has
 drained — so both are alive and counted in the denominator. `GENERAL_DMG` is
-**20**, four times the strongest cavalry subtype (`heavyCav` 10), so the
-fractions start well below 1.0 with zero casualties.
+**20**, twice the strongest cavalry subtype (`heavyCav` 10), so the fractions
+start well below 1.0 with zero casualties.
 
-Measured starting `ownStrengthFrac` for a Persian garrison, using real
-`UNIT_STATS` damage (saparabara 3 / skirmisher 4 / medianCav 5) and the
-`MAP_TROOP_COUNTS` tiers:
+*Mechanism, corrected after measuring.* `createUnit` **delegates generals away on
+its first line** — anchor `if (kind === 'general') return createGeneral(scene, x, y, team);`
+— so a general never gets the `unitDmg: … : null` treatment at all. The object
+`createGeneral` returns has **no `unitDmg` property and no `maxHp` property**:
+absent, not null. Every formula tests `!= null` loosely, which is true of
+`undefined` too, so each falls through to its `kind === 'general'` branch and the
+observable effect is identical. But the *reason* all four copies carry explicit
+general fallbacks is this absence, and **any new code doing `s.hp / s.maxHp`
+without the `maxHp != null` guard yields `NaN` for a general** — a trap worth
+knowing before touching any strength or health maths.
 
-| tier | army Σ dmg | + general | start `own` |
-|---|---|---|---|
-| small (5/2/1) | 28 | 48 | **0.583** |
-| medium (10/5/3) | 65 | 85 | 0.765 |
-| large (16/7/4) | 96 | 116 | 0.828 |
-| massive (28/12/8) | 172 | 192 | 0.896 |
+**Measured in a running page** (local HTTP, `line-battle.html?from=map&mapType=small&city=Sardis`,
+units built with the real `createUnit` and the real `UNIT_STATS`, snapshots set
+exactly as `_startCountdown` sets them; the canonical column reproduces the rout
+check's own fallbacks and reads 1.0000 at full health, which validates it):
+
+B = a `small` Persian garrison, 5 saparabara / 2 skirmisher / 1 medianCav
+cavalry → army Σ dmg **28**, `redStartStr` **48** (the general's 20 is the
+difference), AI numerator `bStr` **28**.
+
+| state of the AI's army | AI reads `ownStrengthFrac` | canonical truth |
+|---|---|---|
+| full health, no losses | **0.5833** | 1.0000 |
+| every unit at 1 hp, **none dead** | **0.5833** | 0.0041 |
+| 3 of 8 units dead, the rest at full health | **0.3958** | 0.8125 |
+
+The reading is wrong in **both** directions and never equals the truth: it
+under-reads an intact army by 42%, is completely blind to an army reduced to 1 hp,
+and over-panics when a few units die while the rest are healthy.
 
 *Failure:* the charge gate is `en <= chargeEnemyMax && own >= chargeOwnMin`.
 Because (c) depresses `own` and `en` alike, it helps the `en` half of the gate
@@ -226,24 +246,27 @@ and hurts the `own` half; the `own` half is the binding one. Thresholds are
 doctrine- and jitter-dependent, so this is **tier- and faction-specific, not
 universal** — but it is real at both ends:
 
-- A **Greek** AI (`chargeOwnStrengthMin` 0.70) defending a small city starts at
-  about 0.69 (hoplite 6 / toxotai 5 / hippeus 4 → 44, + 20) and **can never
-  reach the charge branch**, at full health, having taken no losses at all.
+- A **Greek** AI (`chargeOwnStrengthMin` 0.70) defending a small city reads
+  **0.6875** at full health — measured, from a 5 hoplite / 2 toxotai / 1 hippeus
+  garrison (Σ 44, `blueStartStr` 64). It **can never reach the charge branch**,
+  at full health, having taken no losses at all. The same number gates team A
+  through `_aiUpdateOrderForA` once `playerLostControl` latches.
 - A **Persian** AI (0.50 base) clears a small city at 0.583 — but the per-battle
   jitter variants span 0.38–0.80 and `_jitterVal` clamps to 0.30–0.90, so some
   rolls are locked out the same way.
 
 Separately, (b) means that once melee is joined the AI's self-estimate stops
-tracking its condition: a wounded-but-unbroken army reads as intact, while the
-HUD bars and the rout check — which the HUD's own comment says *must* match —
-fall continuously. The AI is the only one of the four consumers reading a
-different battle.
+tracking its condition at all, while the HUD bars and the rout check — which the
+HUD's own comment says *must* match — fall continuously. The AI is the only one
+of the four consumers reading a different battle.
 
 *Note on scope.* (a) is the claim the register has carried since pass 2 and is
 the least consequential of the three. (b) and (c) were found only by reading the
-whole loop and tracing `blueStartStr` / `redStartStr` back to their producer —
-`AUDIT.md` §7 corollary again: one grep hit on the anchor shows the fallback,
-not the formula around it.
+whole loop and tracing `blueStartStr` / `redStartStr` back to their producer, and
+the general mechanism was only corrected by building the objects and looking —
+`AUDIT.md` §7 again, in both of its usual forms: one grep hit on the anchor shows
+the fallback and not the formula around it, and a mechanism inferred from the
+constructor was wrong because the constructor is never reached.
 
 ### 2.2 An AI salary shortfall is forgiven instead of becoming arrears
 **CONFIRMED, scope corrected twice (2026-12-24, 2026-12-25).** `ancient-map.html`
@@ -746,6 +769,116 @@ lost since the last tick), which removes the cross-page dependency entirely.
 the producer. It needs a play-test either way, since it switches on a doctrine
 branch that has effectively never run.
 
+### 2.18 `isEngaged` means three incompatible things and ~50 readers cannot tell which
+**CONFIRMED — MEASURED 2026-12-26 (axis 3). New.** `line-battle.html`
+Anchors: `s.isEngaged = (_meleeEdgeDist <= _engageThreshold)` (melee),
+`s.isEngaged = (nearDist <= shootRange)` (archer),
+`s.isEngaged = (nearDist <= CAVALRY_RANGE)` (cavalry) — **5 writes, 3 meanings**
+(the other two are the `nearest` null guards setting it false).
+
+`CLAUDE.md` §6 records that "engagement distance is inconsistent by class — melee
+uses OBB **edge** distance, cavalry and archers use raw centre distance". That is
+true but understates it: the three writers do not merely measure differently, they
+mean **different things**, and the ~50 read sites take the flag at face value.
+
+| class | test | threshold | centre distance at actual contact | engaged with this much air |
+|---|---|---|---|---|
+| melee | OBB **edge** ≤ 0 (+ spear reach) | edge-based | — | **0 px — correct by construction** |
+| cavalry | **centre** ≤ `CAVALRY_RANGE` 50 | 50 px | 21–37 px | **13–29 px** |
+| archer | **centre** ≤ shoot range | 210 px bow, **420 slinger**, ×1.5 buffed → 630 | ~23–33 px | **~180–600 px** |
+
+Measured extents, reproducing the cache at anchor `s._hw = (kd.h - 16) / 2 + 2.5`
+with the real `KIND_DIMS` and `cavTriVerts`: melee `_hw` 12.5 / `_hh` 26.5 (a
+block 25 px deep, 53 px wide), archer 20.5 / 12.5, cavalry 10.5 / 16, general
+10 / 13. Cavalry-into-melee contact is therefore at centre 23 head-on and 37 into
+the flank, against a flag that trips at 50 — **27 px of gap head-on, more than a
+whole melee formation's depth**. Every pairing checked gives a positive gap
+(13–29 px), so cavalry **always** engages early, never late.
+
+The archer case is the severe one, and the comment beside it shows why it was
+written that way: *"that makes them a blocker for friendly passage"*. That single
+consumer wants a wide radius. The flag has about fifty others.
+
+**No-man's land is 400 px wide** (`NO_MAN_X1` 3190 → `NO_MAN_X2` 3590).
+`SLING_SHOOT_RANGE` is `ARCHER_SHOOT_RANGE * 2` = **420**. So a slinger can
+satisfy `nearDist <= shootRange` **across the gap before anyone has moved** —
+engaged at deployment, by construction.
+
+*Failure:* `getMoveTarget` is **not kind-filtered** — anchor
+`if (s.isEngaged) return null;`, and its own doc comment says it "returns null for
+general/routing/engaged soldiers". `CLAUDE.md` §4 glosses that as implementing
+"engaged melee remain engaged". It does far more than that:
+
+- **A move order to archers is largely inoperative.** Any archer with an enemy
+  inside 210 px (420 for slingers) returns null and ignores its path.
+- **Move groups shed them.** Anchor `if (s.isEngaged) { _leaveMoveOrder(s, mg); continue; }`
+  drops a unit out of a path group on becoming engaged; the Form-a-Line variant
+  (`s._lineDone = true; s._orderOverride = 'hold'`) marks it finished without ever
+  reaching its slot.
+- **The AI stops counting them as available.** Six "free unit" scans skip
+  `isEngaged` (anchor `if (s._moveGroup || s.isEngaged || s.isRouting) continue;`),
+  so archers are never picked for flanking, screening or the blocking line, and
+  cavalry becomes unavailable 13–29 px before it is actually committed.
+- **Player selection excludes them** (`!s.isEngaged` in two eligibility scans).
+
+Cavalry's own comment already names the problem and leaves it: *"Out-of-range
+fraction = same OBB stop-distance vs `CAVALRY_RANGE` mismatch indicator."* The
+`cdReadyNoSwing` / `cdReadyEngaged` counters in `_battleStats` exist to measure
+exactly this and are wired for both melee and cavalry — the melee half of the fix
+was applied and the cavalry half never was.
+
+*Fix shape (not applied — phase 3).* The three meanings want separate fields:
+an edge-based `isInContact` for the passage/move/AI-availability consumers, and
+the existing wide radii kept only for the animation and friendly-blocking cases
+that actually want them. Splitting the flag is a wide change across ~50 sites, so
+it needs its own batch; do not narrow `CAVALRY_RANGE` or the shoot range as a
+shortcut, since both are load-bearing for striking and firing.
+
+### 2.19 Lightning damage skips the whole damage pipeline, armor included
+**CONFIRMED 2026-12-26 (axis 3). New.** `line-battle.html`
+Anchor: `function _applyBoltDamage(s, dmg)` (**1 definition, 1 call site**).
+
+`applyDamage` is the single damage choke point and carries about twelve
+modifiers before it touches `hp` — exhausted attacker, attacker health fraction,
+attacker and defender XP, `defenseBuff`, `attackBuff`, shout damage buff,
+`demoralize`, `fearAura`, armor (with `armorPierce`, status and stance deltas,
+clamped to `[0, 0.95)`), the damage/armor tech percentages, and vulnerability —
+then stamps `_lastHitTime`, credits `_formationKills`, hides rear columns, stamps
+corpses, redraws spears, feeds `_battleStats`, runs the damage ticker and calls
+`die`.
+
+`_applyBoltDamage` reimplements **only the back half**. It does column
+visibility, `corpseTrackVisibility`, the spear redraw, the flash, the damage
+ticker and `die` — faithfully. It takes **no `attacker` argument at all**, and
+applies `s.hp -= dmg` with no modifier of any kind.
+
+Three consequences, in order of how much they matter:
+
+1. **Armor is ignored entirely.** `BOLT_DAMAGE_BASE` is **20** at slot strength
+   1.0, rolled at `BOLT_ROLL_CHANCE` 0.25 once per `BOLT_ROLL_PERIOD_MS` 1000 per
+   affected enemy. Through the pipeline a hoplite (`armor` 0.60) would take 8 and
+   an Alexandrian (0.75) would take 5. Through the bolt both take **20**. So
+   `boltFromAbove` is **2.5× more effective against a hoplite and 4× against an
+   Alexandrian** than any other damage source of the same nominal size, and
+   armour tech, `Rally`, shield-wall stance and `armorPierce` all do nothing
+   against it.
+2. **Bolt kills credit no `_formationKills`.** With no attacker there is nothing
+   to credit, so a formation that wins a fight by bolt earns no XP, and the
+   results panel's "Killed" column — apportioned by `_formationKills` share, per
+   `CLAUDE.md` §6 — silently under-counts that side.
+3. **Invisible to `_battleStats`.** Neither `dealt` nor `taken` nor `hits` is
+   touched, so the gold `#s` stats panel — the game's own balance-debugging
+   instrument — cannot see bolt damage at all. Anyone tuning `boltFromAbove`
+   with it is reading a panel that excludes the thing being tuned.
+
+*Latent trap, not a live bug:* `_applyBoltDamage`'s `maxHp` fallback chain is
+`melee ? MELEE_HP : cavalry ? CAVALRY_HP : ARCHER_HP` — **no `general` branch**,
+unlike the four other copies. Generals carry no `maxHp` property at all (§2.1),
+so a general would fall through to `ARCHER_HP` 250 against its real
+`GENERAL_HP` 200. It is unreachable: the single call site filters with
+`if (s.kind === 'general') continue;`, matching `CLAUDE.md` §6's "shouts never
+affect generals". Do not remove that filter without adding the branch.
+
 ## 3. S3 — fragile
 
 ### 3.1 The defence-win blue report is nested inside the enemy-index guard
@@ -1116,6 +1249,34 @@ mobile note warns about *deletion*, not exhaustion.
 *Fix shape:* one line — surface the same message, or set a flag the save panel
 shows on its autosave row.
 
+### 3.18 Shout pushes move units with no blocking check at all
+**CONFIRMED 2026-12-26 (axis 3). New.** `line-battle.html`
+Anchor: `function _applyShoutPushes(dt)`; contrast
+`if      (!isBlocked(newX,newY)) { s.container.x=newX;` in `moveUnit`.
+
+`moveUnit` gates **every** position write behind `isBlocked`, with axis-sliding
+fallbacks when the diagonal is refused — three guarded branches and no unguarded
+write anywhere in the function. `_applyShoutPushes` writes
+`s.container.x += (s._pushDirX || 0) * move` directly.
+
+`CLAUDE.md` §6 says the push "ignores `isBlocked` and the field clamp". Those are
+not two things: `isBlocked` **is** the field clamp, bundled with three more —
+`x<8||x>W-8||y<14||y>H-8` (bounds), `inCityStrip`, `geoBlockedAt`,
+`geoImpassableWaterAt`. One skipped call drops all four.
+
+*Failure:* a pushed unit can be slid outside the field bounds, into the relocated
+city strip, into blocked terrain, or into impassable water — picking up the water
+debuff on arrival. It also skips `moveUnit`'s separation pass, so it can push a
+unit into a friendly formation.
+
+*Magnitude is small.* Only one shout pushes — `pressLine`, `pushDist: 25` — so
+the intrusion is capped at 25 px, travelled at `SHOUT_PUSH_SPEED` 400 px/s (about
+60 ms). Since `moveUnit` tests the **destination** and not the origin, a unit
+parked 25 px inside a blocked region can still walk out, so nothing gets
+permanently stuck. This is a correctness hole with a bounded blast radius rather
+than a visible defect — which is the reason to fix it cheaply (route the push
+through the same `isBlocked` triple-branch) rather than to leave it.
+
 ## 4. S4 — dead code and dead data
 
 All **CONFIRMED** by occurrence count unless noted. The count convention:
@@ -1465,6 +1626,18 @@ makes a wrong comment actively dangerous, not cosmetic.
   fallback unreachable. It reads as an ordering hazard and there is none.
   Not to be confused with the *real* guard inside `getTechEffects` on
   `TEMPLES` / `TECH_TREES` / `templeList`, which is necessary — see §7.
+- The debug overlay's "If this looks rotated 90° from the visible formation,
+  that confirms the `_hw`/`_hh` swap" — **CONFIRMED stale, 2026-12-26.** It
+  poses as an open question a bug the code above it records as already fixed:
+  the extent cache carries "Old code used FORM_SPACY with visible cols and
+  KIND_DIMS.h, which had the dimensions swapped … Use the body-only extents".
+  `KIND_DIMS` itself is the confusing part — `melee.w` is built from
+  `FORM_ROWS` and `melee.h` from `FORM_COLS` — which is exactly why `_hw`
+  correctly reads `kd.h`. Measured: melee `_hw` 12.5, `_hh` 26.5, matching the
+  visible 25×53 block, not rotated. This is one of the two standing suspicions
+  `CLAUDE.md` §9 attributes to the overlay comments; it is answered, and the
+  comment should say so. The other — OBB extents exceeding `MELEE_RANGE` — is
+  real, documented in the melee engagement block, and the basis of §2.18.
 - `"max depth = 240px"` on the mountain-range block — **CONFIRMED stale**; `H`
   is 4800, so `H * 0.15` is 720px. Same vintage as the `"y=1360"` comment above.
   See §4.8.
@@ -1631,6 +1804,46 @@ most consequential find of the axis), §3.16 (`meta.v` stamped and never read) a
 **Corrected:** two claims of mine withdrawn to §7 — the iOS ITP risk *is*
 mitigated in the save panel, and `pendingTempleCaptureCity` is a same-load
 deferral rather than a cross-session key.
+
+#### Axis 3 — combat correctness: audited 2026-12-26
+
+Method: for each of the three leads, enumerate **every writer and every reader**
+of the field in question before reasoning about any one site, then **build the
+objects in a running page** and measure, rather than inferring behaviour from the
+constructor. Both corrections below came from the measuring half, not the
+reading half.
+
+**Found:** §2.1 rewritten from one narrow claim into three divergences, two of
+which are live in every battle and were missed for three passes — the AI applies
+no health weighting and counts generals in the denominator only, measured at
+`ownStrengthFrac` 0.5833 / 0.5833 / 0.3958 against a canonical 1.0000 / 0.0041 /
+0.8125. §2.18 (new, and the broadest find of the axis): `isEngaged` carries three
+incompatible meanings across ~50 readers, so a move order to archers is largely
+inoperative. §2.19 (new): lightning skips the entire damage pipeline including
+armor. §3.18 (new): shout pushes write positions with no `isBlocked` check.
+Plus one stale comment retired in §6 — the overlay's `_hw`/`_hh` swap question,
+already answered by the code above it.
+
+**Corrected:** two of my own claims from earlier this session. The general's
+`unitDmg` is not `null` — `createUnit` delegates generals away on its first line
+and the object `createGeneral` returns has **no `unitDmg` and no `maxHp` property
+at all**. Same observable effect (every formula tests `!= null` loosely) but a
+different mechanism, and it is why all four copies carry explicit general
+fallbacks. And the §2.1 anchor's two matches are in `_aiComputeBattleState` *and*
+`_aiScanWeakSector`, not both in the former.
+
+**Scoped down, deliberately:** `_applyBoltDamage`'s missing `general` branch in
+its `maxHp` fallback is a latent trap, not a live bug — the single call site
+filters generals out. Recorded as such rather than as a defect.
+
+**Guarded:** `s2-1-ai-strength-view` builds the garrison with the real
+`createUnit` and `UNIT_STATS`, pins the arithmetic with three plain checks, and
+encodes the two live divergences as `known`. Full run after: **69 passed, 0
+failed, 5 known-open, 0 errors, 12 scenarios.**
+
+**Not done:** the third §6 lead — melee queueing hits into `_hits` while cavalry
+and the general apply damage immediately, making their strikes frame-order
+dependent — is untouched. It belongs with axis 3 and should open the next pass.
 
 **Cleared — checked and holding.** Two new harness scenarios pin most of it:
 

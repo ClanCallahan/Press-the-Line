@@ -379,6 +379,57 @@ var SCENARIOS = [
       { name: 'conquestHistory excluded',   expr: 'window.__snap.hasOwnProperty("conquestHistory")',
         expect: false, known: 'AUDIT §5 handoff gap - conquestHistory is not in _PTL_SAVE_DENY' }
     ]
+  },
+  /* ── AUDIT §2.1 — the AI reads a different strength than everyone else ──────
+     Builds a real `small` Persian garrison plus both generals with the actual
+     createUnit / UNIT_STATS, sets blueStartStr / redStartStr exactly as
+     _startCountdown does, then calls the AI's own state function. The two
+     `known` checks encode the two live divergences: generals land in the
+     denominator but not the numerator (c), and there is no health weighting at
+     all (b). The plain checks pin the arithmetic so it cannot drift unnoticed. */
+  {
+    id: 's2-1-ai-strength-view',
+    title: 'The AI reads a different strength than the rout check and the HUD',
+    covers: ['AUDIT §2.1', 'CLAUDE.md §4 (canonical strength metric)'],
+    session: { playerSide: 'greece', armyTroops: [{ hoplite: 10 }] },
+    url: 'line-battle.html?from=map&mapType=small&city=Sardis',
+    waitFor: 'typeof _aiComputeBattleState === "function" && typeof createUnit === "function"' +
+             ' && typeof soldiers === "object" && gameScene && !!gameScene.add',
+    setup:
+      'window.__sd = function(s){ return s.unitDmg != null ? s.unitDmg' +
+      '  : s.kind==="melee"?MELEE_DMG : s.kind==="archer"?ARCHER_DMG' +
+      '  : s.kind==="cavalry"?CAVALRY_DMG : s.kind==="general"?GENERAL_DMG : 0; };' +
+      'soldiers.length = 0;' +
+      'window.__mk = function(team,kind,sub,n){ for(var i=0;i<n;i++){' +
+      '  soldiers.push(createUnit(gameScene, 300+i*40, (team==="B"?1000:400), team, kind, sub)); } };' +
+      'window.__mk("B","melee","saparabara",5); window.__mk("B","archer","skirmisher",2);' +
+      'window.__mk("B","cavalry","medianCav",1); window.__mk("B","general",undefined,1);' +
+      'window.__mk("A","melee","hoplite",5); window.__mk("A","archer","toxotai",2);' +
+      'window.__mk("A","cavalry","hippeus",1); window.__mk("A","general",undefined,1);' +
+      'redStartStr  = soldiers.filter(function(s){return s.team==="B"&&s.alive;})' +
+      '  .reduce(function(n,s){return n+window.__sd(s);},0);' +
+      'blueStartStr = soldiers.filter(function(s){return s.team==="A"&&s.alive;})' +
+      '  .reduce(function(n,s){return n+window.__sd(s);},0);' +
+      'window.__full = _aiComputeBattleState(performance.now());' +
+      'soldiers.filter(function(s){return s.team==="B";}).forEach(function(s){ s.hp = 1; });' +
+      'window.__hurt = _aiComputeBattleState(performance.now());',
+    checks: [
+      /* Arithmetic pins — these must keep passing. 5x3 + 2x4 + 1x5 = 28 army,
+         + GENERAL_DMG 20 = 48 in the denominator. */
+      { name: 'redStartStr includes the general',  expr: 'redStartStr',          expect: 48 },
+      { name: 'AI numerator excludes the general', expr: 'window.__full.bStr',   expect: 28 },
+      { name: 'general carries no unitDmg at all',
+        expr: 'typeof soldiers.filter(function(s){return s.team==="B"&&s.kind==="general";})[0].unitDmg',
+        expect: 'undefined' },
+      /* §2.1(c): at full health with zero casualties the AI should read 1.0. */
+      { name: 'own strength is 1.0 at full health, no losses',
+        expr: '+window.__full.ownStrengthFrac.toFixed(4)', expect: 1,
+        known: 'AUDIT §2.1(c) - generals are in the denominator but not the numerator; reads 0.5833' },
+      /* §2.1(b): wounding the whole army to 1 hp must move the reading. */
+      { name: 'own strength falls when the whole army is at 1 hp',
+        expr: 'window.__hurt.ownStrengthFrac < window.__full.ownStrengthFrac', expect: true,
+        known: 'AUDIT §2.1(b) - no health weighting; the reading does not move until units die' }
+    ]
   }
 ];
 
