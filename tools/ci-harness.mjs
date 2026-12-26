@@ -36,10 +36,41 @@ const argOf = (flag, dflt) => {
   const i = argv.indexOf(flag);
   return i >= 0 && argv[i + 1] ? argv[i + 1] : dflt;
 };
-const PORT     = Number(argOf('--port', 8123));
-const ONLY     = argOf('--only', null);
-const HEADFUL  = argv.includes('--headful');
+const PORT       = Number(argOf('--port', 8123));
+const ONLY       = argOf('--only', null);
+const HEADFUL    = argv.includes('--headful');
 const TIMEOUT_MS = Number(argOf('--timeout', 300000));   // whole run, not per scenario
+
+/* Third-party requests the run deliberately aborts: the Google satellite tiles
+   and the web fonts. Cosmetic, no check asserts on them, and several hundred
+   requests of third-party network per run — the largest source of CI flake.
+   Leaflet tolerates tile errors. Leaflet and Phaser themselves are NOT blocked:
+   without them every page throws during init.
+
+   The same pattern filters the diagnostic log. An abort fires `requestfailed`
+   AND a page-level console error, so without the filter the dump drowns in tile
+   lines — measured at 1,721 of them on the first deliberately-red run, which is
+   precisely when the dump has to stay readable. */
+const BLOCK_RE = /mt\d*\.google\.com\/vt|fonts\.(googleapis|gstatic)\.com/;
+
+/* ── diagnostic log ─────────────────────────────────────────────────────────
+   Kept in memory and printed only when something is wrong. Consecutive repeats
+   collapse to one line with a count, and only the tail is printed. */
+const pageLog = [];
+const LOG_TAIL = 150;
+function note(line) {
+  const last = pageLog[pageLog.length - 1];
+  if (last && last.line === line) { last.n++; return; }
+  pageLog.push({ line, n: 1 });
+}
+function dumpLog() {
+  if (!pageLog.length) return '  (nothing captured)';
+  const omitted = Math.max(0, pageLog.length - LOG_TAIL);
+  const head = omitted ? '  ... ' + omitted + ' earlier line(s) omitted\n' : '';
+  return head + pageLog.slice(-LOG_TAIL)
+    .map(e => e.n > 1 ? e.line + '  (x' + e.n + ')' : e.line)
+    .join('\n');
+}
 
 /* ── static server ─────────────────────────────────────────────────────────
    Same contract as serve.ps1: 127.0.0.1, no-store, path-traversal guarded.
@@ -88,14 +119,13 @@ function serve() {
 
 /* ── main ──────────────────────────────────────────────────────────────── */
 const log = (...a) => console.log(...a);
-const pageLog = [];          // console + pageerror, dumped only when something is wrong
 
 let server, browser, exitCode = 0;
 try {
   server = await serve();
-  const base = `http://127.0.0.1:${PORT}`;
-  log(`serving ${ROOT}`);
-  log(`  at ${base}`);
+  const base = 'http://127.0.0.1:' + PORT;
+  log('serving ' + ROOT);
+  log('  at ' + base);
 
   const puppeteer = (await import('puppeteer')).default;
   browser = await puppeteer.launch({
@@ -110,26 +140,24 @@ try {
   const page = await browser.newPage();
   await page.setViewport({ width: 1280, height: 900 });
 
-  page.on('console', m => pageLog.push(`  [${m.type()}] ${m.text()}`));
-  page.on('pageerror', e => pageLog.push(`  [pageerror] ${e.message}`));
-  page.on('requestfailed', r => pageLog.push(`  [reqfail] ${r.url().slice(0, 120)} — ${r.failure()?.errorText}`));
-
-  /* Block the satellite tiles and web fonts. They are purely cosmetic, no check
-     asserts on them, and they are several hundred requests of third-party
-     network per run — the single largest source of CI flake. Leaflet tolerates
-     tile errors. The CDN deps (Leaflet, Phaser) are NOT blocked: without them
-     the pages throw during init and every scenario fails. */
-  await page.setRequestInterception(true);
-  page.on('request', r => {
-    const u = r.url();
-    if (/mt\d*\.google\.com\/vt|fonts\.(googleapis|gstatic)\.com/.test(u)) return r.abort();
-    return r.continue();
+  page.on('console', m => {
+    if (BLOCK_RE.test((m.location() && m.location().url) || '')) return;
+    note('  [' + m.type() + '] ' + m.text());
+  });
+  page.on('pageerror', e => note('  [pageerror] ' + e.message));
+  page.on('requestfailed', r => {
+    if (BLOCK_RE.test(r.url())) return;
+    const f = r.failure();
+    note('  [reqfail] ' + r.url().slice(0, 120) + ' — ' + (f && f.errorText));
   });
 
+  await page.setRequestInterception(true);
+  page.on('request', r => BLOCK_RE.test(r.url()) ? r.abort() : r.continue());
+
   const url = ONLY
-    ? `${base}/tools/harness.html?only=${encodeURIComponent(ONLY)}`
-    : `${base}/tools/harness.html?auto=1`;
-  log(`driving ${url}\n`);
+    ? base + '/tools/harness.html?only=' + encodeURIComponent(ONLY)
+    : base + '/tools/harness.html?auto=1';
+  log('driving ' + url + '\n');
 
   await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 });
   try {
@@ -138,37 +166,44 @@ try {
   } catch {
     log('TIMEOUT — the harness never set __PTL_HARNESS_DONE.');
     log('Usually the harness page itself threw. Page console follows:\n');
-    log(pageLog.join('\n') || '  (nothing captured)');
+    log(dumpLog());
     process.exitCode = 2;
     throw new Error('__halt__');
   }
 
   const res = await page.evaluate(() => window.__PTL_HARNESS);
-  if (!res) { log('harness finished but reported no result object'); process.exitCode = 2; throw new Error('__halt__'); }
+  if (!res) {
+    log('harness finished but reported no result object');
+    log(dumpLog());
+    process.exitCode = 2;
+    throw new Error('__halt__');
+  }
 
-  /* ── report ──────────────────────────────────────────────────────────── */
+  /* ── report ────────────────────────────────────────────────────────────
+     Quiet by default: a plain pass and an expected known-open failure both say
+     nothing beyond the scenario line. Only a regression, a scenario error, or a
+     known check that has started passing gets detail. */
   const lines = [];
   for (const s of res.scenarios) {
     const state = s.error ? 'ERROR' : s.fail ? 'FAIL' : s.fixed ? 'FIXED?' : s.known ? 'PASS*' : 'PASS';
-    lines.push(`${state.padEnd(6)} ${s.id}  —  ${s.title}`);
-    if (s.error) lines.push(`         ! ${s.error}`);
+    lines.push(state.padEnd(6) + ' ' + s.id + '  —  ' + s.title);
+    if (s.error) lines.push('         ! ' + s.error);
     for (const c of s.checks) {
-      if (c.known && !c.ok) continue;                       // expected; stays quiet
-      if (c.ok && !c.known) continue;                       // plain pass; stays quiet
-      const tag = c.known ? 'NOW PASSING' : 'FAILED';
-      lines.push(`         ${tag}: ${c.name}`);
-      lines.push(`           expect ${JSON.stringify(c.expect)}`);
-      lines.push(`           got    ${JSON.stringify(c.got)}`);
-      if (c.note) lines.push(`           ${c.note}`);
+      if (c.known && !c.ok) continue;
+      if (c.ok && !c.known) continue;
+      lines.push('         ' + (c.known ? 'NOW PASSING' : 'FAILED') + ': ' + c.name);
+      lines.push('           expect ' + JSON.stringify(c.expect));
+      lines.push('           got    ' + JSON.stringify(c.got));
+      if (c.note) lines.push('           ' + c.note);
     }
   }
   const summary =
-    `${res.passed} passed, ${res.failed} failed, ${res.known} known-open, ` +
-    `${res.nowFixed} now-fixed, ${res.errors} scenario error(s), ` +
-    `across ${res.scenarios.length} scenario(s)`;
+    res.passed + ' passed, ' + res.failed + ' failed, ' + res.known + ' known-open, ' +
+    res.nowFixed + ' now-fixed, ' + res.errors + ' scenario error(s), across ' +
+    res.scenarios.length + ' scenario(s)';
 
   log(lines.join('\n'));
-  log(`\n${summary}`);
+  log('\n' + summary);
 
   if (res.nowFixed) {
     log('\nNOTE: a `known` check is now passing. The defect it documents looks');
@@ -177,7 +212,7 @@ try {
   if (res.failed || res.errors) {
     exitCode = 1;
     log('\nREGRESSION. Page console follows:\n');
-    log(pageLog.join('\n') || '  (nothing captured)');
+    log(dumpLog());
   }
 
   await fsp.writeFile(path.join(ROOT, 'harness-result.json'), JSON.stringify(res, null, 1));
@@ -185,10 +220,13 @@ try {
   /* GitHub renders this under the job, so a red check is readable without
      opening the log. */
   if (process.env.GITHUB_STEP_SUMMARY) {
+    const verdict = (res.failed || res.errors) ? ':x: regression'
+                  : res.nowFixed ? ':warning: a known check now passes'
+                  : ':white_check_mark: green';
     const md = [
-      `### Audit harness — ${(res.failed || res.errors) ? ':x: regression' : res.nowFixed ? ':warning: a known check now passes' : ':white_check_mark: green'}`,
+      '### Audit harness — ' + verdict,
       '',
-      `\`\`\`\n${summary}\n\`\`\``,
+      '```\n' + summary + '\n```',
       '',
       '```',
       lines.join('\n') || '(all green)',
@@ -198,12 +236,12 @@ try {
   }
 } catch (e) {
   if (e.message !== '__halt__') {
-    console.error('\nrunner failed:', e && e.stack || e);
-    if (pageLog.length) console.error('\nPage console:\n' + pageLog.join('\n'));
+    console.error('\nrunner failed:', (e && e.stack) || e);
+    if (pageLog.length) console.error('\nPage console:\n' + dumpLog());
     exitCode = 1;
   }
 } finally {
-  await browser?.close().catch(() => {});
-  server?.close();
+  if (browser) await browser.close().catch(() => {});
+  if (server) server.close();
 }
 process.exit(process.exitCode || exitCode);
