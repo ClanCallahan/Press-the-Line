@@ -228,6 +228,45 @@ var SCENARIOS = [
 
   /* ── Save contract — the deny list must actually hold ──────────────────── */
   {
+    /* AUDIT §2.16 - the aiOverrideTroops leak.
+       A neutral-city attack stages BOTH enemyTroops (the revolt garrison) and
+       aiOverrideTroops (the co-located enemy army). The battle's handoff IIFE
+       branches on enemyTroops, so the merge-and-clear in the else half never
+       runs: the co-located army is dropped from this fight AND the key survives
+       into the next ordinary city attack, where it inflates that garrison.
+       Both checks below are `known` - they will flip to NOW PASSING once the
+       map's return processing clears the key. */
+    id: 's2-16-override-leak',
+    title: 'A neutral-city attack leaves aiOverrideTroops staged',
+    covers: ['AUDIT §2.16', 'CLAUDE.md §5 rule 1 - the consumer clears the key'],
+    session: {
+      playerSide: 'greece', mapYear: '499',
+      attackingCity: 'Sardis',
+      armyTroops: { hoplite: 20 },
+      armyXp: { hoplite: [] },
+      /* the revolt garrison - presence of this key is what sends the battle
+         down the branch that skips the override merge */
+      enemyTroops: { saparabara: 16, skirmisher: 7, medianCav: 4 },
+      enemyXp: {},
+      /* the co-located enemy army attackCity found within 0.15 deg */
+      aiOverrideTroops: { immortals: 12, heavyCav: 6 }
+    },
+    url: 'line-battle.html?from=map&mapType=large&city=Sardis',
+    waitFor: 'typeof window._enemyTroops === "object" && window._enemyTroops !== null',
+    checks: [
+      { name: 'revolt garrison was consumed',
+        expr: 'sessionStorage.getItem("enemyTroops") === null', expect: true },
+      { name: 'revolt garrison reached the enemy roster',
+        expr: '(window._enemyTroops.saparabara|0) === 16', expect: true },
+      { name: 'co-located army reached the enemy roster',
+        expr: '(window._enemyTroops.immortals|0) === 12', expect: true,
+        known: 'AUDIT 2.16 - the enemyTroops branch skips the aiOverrideTroops merge' },
+      { name: 'aiOverrideTroops was cleared',
+        expr: 'sessionStorage.getItem("aiOverrideTroops") === null', expect: true,
+        known: 'AUDIT 2.16 - nothing clears it on this path, so it leaks to the next battle' }
+    ]
+  },
+  {
     id: 'save-denylist-holds',
     title: 'A campaign snapshot excludes transient battle keys and ptl.* keys',
     covers: ['CLAUDE.md §5 save system'],

@@ -30,7 +30,7 @@ the game does not reference it. See `tools/README.md` and §9.
 | `ancient-map.html` | 931 KB | 17,818 | **The campaign layer** |
 | `line-battle.html` | 897 KB | 17,794 | **The battle layer** |
 | `icons/` | — | — | `apple-touch-icon.png`, `icon-192.png`, `icon-512.png`, `icon-512-maskable.png` |
-| `tools/` | 34 KB | 690 | **Audit harness** - static server + browser scenario runner. Not part of the game; see `tools/README.md` |
+| `tools/` | 44 KB | 741 | **Audit harness** - static server + browser scenario runner. Not part of the game; see `tools/README.md` |
 | `.gitattributes` | 66 B | — | `* text=auto` |
 
 External dependencies are loaded from CDN, never vendored: Leaflet 1.9.4
@@ -129,8 +129,11 @@ Roughly in file order:
   `calcIncome`, `calcBirthRate`, `getEmpireStats`, army movement, the AI
   economy, the whole empire-panel bonus section, and `BATTLE_TECH` on the other
   side of the handoff. Do not reason about a temple stat bonus as if it applies;
-  it does not. `AUDIT.md` §2.14 has the enumeration and the open question of
-  whether the trees regressed or the consumers are vestigial.
+  it does not. **The owner confirmed on 2026-12-26 that this is intentional** —
+  the Gods contribute nothing to the economy, and the stat/economy half is
+  vestigial. It is **kept, not deleted**, because a planned rework of the
+  general's circle may revive some of it; `AUDIT.md` §2.14 has the enumeration.
+  Do not "restore" a missing economy tech on the assumption it was lost.
 
 - **Year tick** (~l.12011–12370) — economy, desertion, uprisings, new-year report.
 - **Save engine + tutorial** (~l.14741–17300) — see §6.

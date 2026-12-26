@@ -29,7 +29,7 @@ needs to be same-origin with the game.
 ## What a run means
 
 ```
-39 passed, 0 failed, 1 known-open, 0 scenario error(s), across 8 scenario(s)
+41 passed, 0 failed, 3 known-open, 0 scenario error(s), across 9 scenario(s)
 ```
 
 | Outcome | Meaning |

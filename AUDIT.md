@@ -269,17 +269,40 @@ blacksmith warning when raising a multi-city levy — warned when the city will
 stay above its real threshold, or not warned when it will drop below.
 
 ### 2.5 Co-located enemy armies fight as fresh formations and record no losses
-**CONFIRMED.** `line-battle.html`
-Anchor: `aiOverrideXp` (read at two sites; **never written anywhere in the
-repo** — its only occurrence in `ancient-map.html` is inside `_PTL_SAVE_DENY`)
+**CONFIRMED; producer pinpointed 2026-12-26.** `ancient-map.html` /
+`line-battle.html`
+Anchor: `aiOverrideXp` (**4 matches** — read and removed in the battle, listed in
+`HANDOFF_KEYS`, listed in `_PTL_SAVE_DENY`; **no writer anywhere in the repo**)
 
-The merge branch's own comment states the intent: "preserves ids so the battle
-report can be applied back to the defending enemy army." Since nothing writes
-the key, that branch is dead and the ids are never carried.
+Phase 2 re-derived this independently, by enumerating every `_PTL_SAVE_DENY`
+entry against every `sessionStorage.setItem` in the repo: `aiOverrideXp` was the
+one deny-list row nothing writes.
+
+The producer is now located exactly. `attackCity`'s co-location scan copies
+**counts only**:
+
+```js
+Object.keys(a.troops).forEach(function(sub) {
+  extraTroops[sub] = (extraTroops[sub] || 0) + (a.troops[sub] || 0);
+});
+```
+
+`a.xp` — the per-formation array carrying the ids — is never touched, and
+`aiOverrideXp` is never written. The merge branch's own comment states what was
+intended: "preserves ids so the battle report can be applied back to the
+defending enemy army."
 
 *Failure:* attack a city with an enemy army stationed on it and that army enters
-the battle as id-less formations. Its casualties cannot be written back by id,
-so the army survives the fight intact on the campaign map.
+the battle as id-less formations. Its casualties cannot be written back by id, so
+the army survives the fight intact on the campaign map.
+
+*Fix shape:* two lines in that same loop — accumulate `a.xp[sub]` into an
+`extraXp` object and `setItem('aiOverrideXp', …)` beside the existing write. The
+whole consuming half already exists and is correct.
+
+**Related:** §2.16 is the other half of the same producer. When the target is a
+*revolted* city the override is not merged at all, so the co-located army is
+dropped from the battle rather than merely id-less.
 
 ### 2.6 `attackCity` can inherit a stale enemy stack
 **CONFIRMED.** `ancient-map.html`
@@ -437,8 +460,9 @@ Greek one twice as hard.
 
 ---
 
-### 2.14 Fifteen of the twenty-two tech-effect types are never granted by any tech
-**CONFIRMED by set difference 2026-12-25.** `ancient-map.html`
+### 2.14 Fifteen of the twenty-two tech-effect types are never granted — BY DESIGN
+**CONFIRMED by set difference 2026-12-25; confirmed intentional by the owner
+2026-12-26.** `ancient-map.html`
 Anchors: `case 'armory_available':  out.armoryAvailable = true; break;`
 (**1 match**) and `var TECH_TREES = {` (**1 match**)
 
@@ -472,10 +496,29 @@ rather than a tidy-up:
 | the Arsenal subsystem (anchor `if (fx.armoryAvailable && !placed) {`) | `armoryAvailable` | build UI, AI build and the +50 % arms bonus are all unreachable |
 | `BATTLE_TECH` in `line-battle.html` | `damagePct`, `armorPct`, `speed*` | every tech stat bonus crossing the handoff is zero |
 
-This is the single largest inert surface found so far. It needs the owner's
-call before any fix: either the trees lost their economy and stat techs in a
-rewrite (a regression to restore) or the switch cases, the panel rows and the
-whole Arsenal are vestigial (a deletion). The code cannot tell you which.
+**Owner's decision, 2026-12-26: this is BY DESIGN for now — keep it.** The Gods
+contribute nothing to the economy, and the stat/economy half of the effects
+object is vestigial. The owner is considering reviving some of these concepts
+when the **general's circle** is reworked, so the plumbing stays.
+
+**Severity accordingly downgraded from S2 to S4 (retained vestigial), with one
+exception carved out below.** The recommendation taken: *document, do not
+delete*. Deleting 15 switch cases, 9 panel rows and the effects-object fields
+would be ~100 lines across two files plus the handoff bridge, and the four live
+types (`bar_linger_mult`, `bar_radius_mult`, `bar_extra_count`,
+`bar_wedge_deg`) are precisely the general-bar family a circle rework touches —
+so `speed_general`, `armor_pct` and `damage_pct` are the plausible revivals, not
+dead ends. The only cost of keeping them is a reader believing they apply, and
+that is now answered in `CLAUDE.md` §3.
+
+**Carved out, and still open: the Arsenal.** Unlike the zero-valued fields, this
+is a complete user-facing subsystem behind `armoryAvailable` — a placement flow
+(`Build Arsenal of <god>`), a `armoryCity_<side>` sessionStorage key listed as
+persistent campaign state in `CLAUDE.md` §5, an AI build branch, an empire-panel
+row, and a +50 % arms bonus in both economies. It is **economy, not general-bar**,
+so a circle rework will not revive it. Left in place pending a separate call;
+it costs nothing at runtime but it is the one piece that is genuinely finished
+and unreachable rather than merely zeroed.
 
 Note the shape of the evidence — this is *not* an inference from one site. Every
 consumer above was located by grep and read; the producer side was enumerated
@@ -511,6 +554,80 @@ empire panel, the levy system and the AI all see 10 %.
 
 *Fix shape:* replace both expressions with a call to `getEffectiveCityPop`,
 which is already in scope at both sites. Two lines.
+
+### 2.16 `aiOverrideTroops` leaks past a neutral-city attack and inflates the next city's garrison
+**CONFIRMED 2026-12-26 (phase 2, handoff axis), and REPRODUCED in a running
+browser the same day.** `ancient-map.html` / `line-battle.html`
+Harness scenario: `s2-16-override-leak` (two `known` checks — they flip to NOW
+PASSING when it is fixed)
+Anchors: `sessionStorage.setItem('aiOverrideTroops', JSON.stringify(extraTroops));`
+(**1 match** — the only producer) and
+`sessionStorage.removeItem('aiOverrideTroops'); // don't let a stale city-attack override inflate the enemy`
+(**1 match** — the only launch-side clear)
+
+`CLAUDE.md` §5 rule 1 says the consumer clears the key. For `aiOverrideTroops`
+there is exactly one consumer, and it sits in the **`else`** half of a branch
+that the neutral-city path never reaches.
+
+The three parts:
+
+1. **Producer.** `attackCity` scans `enemyArmies` for anything within 0.15° of
+   the target city and writes their combined `troops` to `aiOverrideTroops`,
+   then navigates immediately. It is the only writer.
+2. **Consumer.** The battle's third handoff IIFE branches on **`enemyTroops`
+   being present**, not on `defenseMode`:
+   ```js
+   let eTroopsJson = sessionStorage.getItem('enemyTroops');
+   if (eTroopsJson) { /* defence: enemyTroops overrides the AI side entirely */ }
+   else            { /* attack-city: garrison defaults + merge aiOverrideTroops, then removeItem */ }
+   ```
+   So whenever a launch stages `enemyTroops`, the merge-and-clear never runs.
+3. **Missing clears.** The **road-battle** launch removes the key explicitly,
+   with a comment that shows the author already hit this class of bug. The
+   **city-defence** launch (which also stages `enemyTroops`) does not. Neither
+   does the map's return processing, which `removeItem`s **25** keys — every
+   other transient key in the protocol — but not this one or `aiOverrideXp`.
+
+**The one path that starts the leak** is an attack on a **neutral (revolted)
+city**, because that is the only *attack* launch that also stages `enemyTroops`
+(the Persian-variant revolt garrison of §2.10, which is live — the branch above
+is what makes it so). The AI reaches revolted cities routinely:
+`aiHandleUprisings` dispatches a suppression force at `armyPower × 1.5` and
+`resolveAiVsNeutral` settles it on arrival, so an enemy army sitting on or beside
+a revolted city is an ordinary mid-campaign state.
+
+*Two failures from one cause:*
+
+- **In that battle**, the co-located enemy army is silently dropped — its troops
+  were written to `aiOverrideTroops`, which nothing reads on that path. The
+  player fights the revolt garrison alone.
+- **In the next ordinary city attack**, the stale key is finally merged, so that
+  city's garrison is inflated by the army that was standing at the revolted city
+  one or more battles ago. `AI_MELEE_COUNT` / `AI_ARCHER_COUNT` /
+  `AI_CAV_COUNT` are incremented from it too, so the inflation reaches the AI's
+  placement and spawn counts, not just the roster.
+
+It cannot reach a save — the key is in `_PTL_SAVE_DENY` — so the blast radius is
+one session.
+
+*Measured, not inferred.* Seeding `enemyTroops` (a revolt garrison of 16/7/4)
+alongside `aiOverrideTroops` (12 immortals + 6 heavy cavalry) and loading an
+attack-mode battle gives: `enemyTroops` consumed ✓, `_enemyTroops.saparabara`
+= 16 ✓, `_enemyTroops.immortals` = **0** (expected 12), and
+`aiOverrideTroops` **still present** in sessionStorage. Both halves of the
+failure reproduce.
+
+*Fix shape:* clear `aiOverrideTroops` and `aiOverrideXp` in the map's return
+processing, alongside the other 25. That is one place rather than three launch
+sites, and it is the only clear that cannot be forgotten by a future launch path.
+Dropping the co-located army from the revolt battle is the separate half, and
+needs a decision: merge it into the revolt garrison, or keep the revolt fight
+garrison-only on purpose.
+
+**This entry is why the axis was worth auditing.** Nothing about it is visible at
+either site alone: the producer looks correct, the consumer looks correct, the
+road-battle clear looks like belt-and-braces. Only enumerating all three
+together shows the gap.
 
 ## 3. S3 — fragile
 
@@ -861,6 +978,11 @@ code on one side of the handoff and live readers on the other.
 | `_tutShowSardisBrief` | map | 1 | |
 | `AI_CONSOLIDATE_NODES` | map | 2 | declaration + a historical comment explaining why it was abandoned |
 | `MOUNTAINS` | **battle**, not map | 2 | `const MOUNTAINS = []` — the `.some()` guard that reads it can never match |
+
+- **`garr` in `attackCity`.** `var garr = (GARRISON_BY_MAPTYPE || {})[mapType] || {melee:10, archer:5, cavalry:3};`
+  is computed and never read — the garrison the battle actually uses comes from
+  its own `MAP_TROOP_COUNTS`, keyed by the `mapType` URL param. **1 match**
+  inside the function. Found during the phase-2 handoff enumeration.
 
 ### 4.3 Confirmed no-ops that still cost calls
 
@@ -1251,9 +1373,9 @@ phases 1 and 2 are done, and §7 is the evidence for that.
 
 | Phase | Work | Exit criterion | State |
 |---|---|---|---|
-| **0** | Verification tooling | A harness exists and runs green | ~~**done 2026-12-25**~~ — `tools/`, 8 scenarios, 39 checks |
+| **0** | Verification tooling | A harness exists and runs green | ~~**done 2026-12-25**~~ — `tools/`, now 9 scenarios, 44 checks |
 | **1** | Resolve every UNVERIFIED lead. **No fixes.** | No UNVERIFIED entry left in §1–§5 | ~~**done 2026-12-25**~~ — 21 leads plus §3.7 and §3.8 resolved |
-| **2** | Audit the axes never audited | Each axis has entries or is cleared | **next** |
+| **2** | Audit the axes never audited | Each axis has entries or is cleared | **in progress** — axis 1 of 5 done |
 | **3** | Fix, batched by verification scenario | Each batch green in the harness and played once | not started |
 | **4** | Fold what was learned back into `CLAUDE.md` | §4–§6 match the audited behaviour | continuous |
 
@@ -1282,7 +1404,7 @@ it still blocks Phase 3's economy batch from being verified automatically.
 The read-through found *sites* well and established *mechanisms* badly, which is
 what §7 records. These five have never been exercised end to end:
 
-1. **The handoff contract** beyond §1.1 — the 34 `_PTL_SAVE_DENY` keys,
+1. ~~**The handoff contract**~~ — **done 2026-12-26**; see below. The 34 `_PTL_SAVE_DENY` keys,
    `HANDOFF_KEYS`, the bfcache snapshot. `CLAUDE.md` §5 is the spec to audit
    against. The harness already covers a slice of this.
 2. **The save round trip** — save → export → import → load, including the
@@ -1295,6 +1417,41 @@ what §7 records. These five have never been exercised end to end:
    inside it (§1.2, §2.2, §2.12).
 5. **The tutorial spine** — 11 map steps and 11 battle beats, the most tightly
    coupled subsystem in the repo (`CLAUDE.md` §8).
+
+#### Axis 1 — the handoff contract: audited 2026-12-26
+
+Method: enumerate every producer and every consumer of every key in the
+protocol, then set-difference them. Not reading the sites — *counting* them.
+
+**Found:** §2.16 (the `aiOverrideTroops` leak, new — and reproduced in the
+browser), §2.5's missing producer (pinpointed), and one dead local in
+`attackCity` (§4.3). The harness grew a scenario for §2.16 and now runs
+**41 passed / 0 failed / 3 known-open / 0 errors across 9 scenarios**.
+
+**Cleared — each of these was checked and holds.** Recorded so the next pass does
+not re-derive them:
+
+| Claim in `CLAUDE.md` §5 | Result |
+|---|---|
+| The battle writes 15 distinct keys | **Holds.** Enumerated from every literal `sessionStorage.setItem` in the file, plus one dynamic call (the `HANDOFF_KEYS` rehydrate). |
+| Every transient key is in `_PTL_SAVE_DENY` | **Holds but for `conquestHistory`**, the already-documented gap. It is the only one of the 15 battle-side writes missing from the 34-key list, and the harness carries a `known` check for it. |
+| Every deny-list row corresponds to a real key | **One exception: `aiOverrideXp`**, which nothing writes — §2.5. |
+| `saveTechEffectsToSession()` before every navigation | **Holds.** Three real navigations to `line-battle.html` (city attack, road battle, city defence); each is preceded by the call 1–3 lines earlier. The `?preview=1` iframe does not need it. |
+| Every handoff-consuming block early-returns on `_isPreview` | **Holds.** Exactly three IIFEs read staged state, at the snapshot, the player troops and the enemy/override troops; all three guard on line 1 of the body, and the `aiOverrideTroops` merge is *inside* the third. |
+| `HANDOFF_KEYS` covers everything the spawn consumes | **Holds.** The battle `removeItem`s exactly the six keys in the list and no others. `defenseGarr*`, `defenseMode`, `defensePlayerArmyIdx` and `attackingEnemyArmyIdx` are **not** battle-side reads at all — the battle takes `defenseMode` from the URL, and those keys are map→map bookkeeping consumed on return. |
+| Road battles must be tested before defence | **Holds** at all three sites that distinguish them. |
+
+**Noted, not filed as entries:**
+
+- The fresh-launch/reload discrimination rests solely on `armyTroops !== null`,
+  and `battleHandoffSnap` is never removed. Today that is safe: `attackCity`
+  does **not** set `armyTroops` itself, but it has exactly **one** caller, which
+  sets it on the line before. A second caller that forgot would silently
+  resurrect a previous battle's army instead of failing. A latent trap, like
+  §3.11.
+- `defenseMode` is written to `sessionStorage` *and* passed as a URL param. Not
+  a duplicate source of truth — the battle reads only the param, the map reads
+  only the key — but the shared name invites one.
 
 ### Phase 3 — fix batches
 
