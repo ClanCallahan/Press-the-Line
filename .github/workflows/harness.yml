@@ -1,0 +1,63 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# Audit harness — the repo's only automated check.
+#
+# The game has no build step and no unit tests; tools/harness.html is the whole
+# test surface. It is a browser page (it loads game pages in an iframe and evals
+# inside them), so running it needs a real browser — which is why this had to be
+# manual until now. GitHub's runners have Node, so CI can do what the author's
+# machine cannot.
+#
+# A run is green only when there is no REGRESSION. Checks tagged `known` in
+# tools/scenarios.js document open defects: they are expected to fail and are
+# counted separately. If one starts passing, the job stays green but says so
+# loudly — that means a defect was fixed and the tag should come off.
+#
+# Flake note: the game loads Leaflet and Phaser from CDN, so a CDN outage will
+# redden a run for reasons unrelated to the code. The runner blocks the Google
+# satellite tiles and web fonts (cosmetic, and several hundred third-party
+# requests per run), which removes most of that exposure. Re-run the job if a
+# failure looks like a network error — the log dumps the page console.
+# ─────────────────────────────────────────────────────────────────────────────
+name: harness
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+# A new push to the same branch cancels the run in flight.
+concurrency:
+  group: harness-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  harness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+
+      # Deliberately unpinned, and deliberately --no-save: the repo has no
+      # package.json and the game has no dependencies. Puppeteer is CI-only
+      # tooling, and the API this runner uses (launch / goto / waitForFunction /
+      # evaluate / setRequestInterception) has been stable for many majors, so
+      # tracking latest is safer here than pinning a major that may be retired.
+      - name: Install puppeteer
+        run: npm install --no-save puppeteer
+
+      - name: Run the audit harness
+        run: node tools/ci-harness.mjs
+
+      - name: Upload the result JSON
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: harness-result
+          path: harness-result.json
+          if-no-files-found: warn

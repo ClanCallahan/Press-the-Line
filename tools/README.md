@@ -26,6 +26,34 @@ before any of its own code runs — so a `file://` check can pass while testing
 nothing. Any other static server on any port works just as well; the harness only
 needs to be same-origin with the game.
 
+### In CI
+
+`.github/workflows/harness.yml` runs the harness on every push and pull
+request. It installs puppeteer on a GitHub runner and calls:
+
+```bash
+node tools/ci-harness.mjs            # all scenarios
+node tools/ci-harness.mjs --only s-save-roundtrip
+node tools/ci-harness.mjs --headful  # watch it, if you have a display
+```
+
+`ci-harness.mjs` is self-contained: it serves the repo itself (same contract as
+`serve.ps1`), drives `harness.html?auto=1`, waits for `__PTL_HARNESS_DONE`, and
+exits **1** on a failed check or scenario error, **2** if the harness never
+finished. It prints only the interesting lines — a plain pass is silent, a
+known-open failure is silent, a regression dumps the page console. The result
+object lands in `harness-result.json` (gitignored, uploaded as a CI artifact).
+
+It blocks the Google satellite tiles and the web fonts. Those are cosmetic, no
+check asserts on them, and they are several hundred third-party requests per
+run — the largest source of CI flake. Leaflet and Phaser are **not** blocked:
+without them the pages throw during init and every scenario fails, so a CDN
+outage still reddens a run. Re-run the job if a failure looks like a network
+error.
+
+**The CI runner cannot be tested on the author's machine** — it has neither
+Node nor Python. A change to `ci-harness.mjs` is only proven by a run on GitHub.
+
 ## What a run means
 
 ```
@@ -108,6 +136,7 @@ functions they concern cannot be called from outside the closure.
 | File | Role |
 |---|---|
 | `serve.ps1` | Static server, `127.0.0.1`, no caching, confined to the repo |
+| `ci-harness.mjs` | Headless runner for CI: serves the repo, drives the harness, exits non-zero on a regression |
 | `harness.html` | The runner: seeds storage, loads a page in an iframe, evaluates checks |
 | `scenarios.js` | The scenario registry — data only, this is the file you edit |
 | `README.md` | This file |
