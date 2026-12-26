@@ -1,0 +1,264 @@
+/* ──────────────────────────────────────────────────────────────────────────
+   Press the Line — audit harness scenario registry
+   ──────────────────────────────────────────────────────────────────────────
+   Data, not code. Each scenario seeds storage, loads a game page in an
+   iframe, waits for a readiness expression, optionally runs a setup
+   expression, then evaluates a list of check expressions.
+
+   ── READ THIS BEFORE WRITING A CHECK ───────────────────────────────────────
+
+   Everything is evaluated INSIDE the frame via contentWindow.eval(), never by
+   property access on contentWindow. Both game files declare top-level state
+   with `let`/`const`, which does not become a window property:
+
+       frame._battlePlayerWon          -> undefined   (WRONG, always)
+       frame.eval('_battlePlayerWon')  -> null        (correct)
+
+   A check written as a property read compares undefined against undefined and
+   passes without testing anything.
+
+   THE TWO LAYERS ARE NOT EQUALLY REACHABLE. Verified 2026-12-25:
+
+   * line-battle.html keeps its state in top-level `let`/`const`, which global
+     eval CAN see. `_battlePlayerWon`, `MELEE_RANGE`, `playerSide`,
+     `MAP_TROOP_COUNTS`, `_isPreview` all read correctly.
+
+   * ancient-map.html wraps almost everything in
+     `window.addEventListener('load', function() { ... })` (opens ~l.568), so
+     its campaign state is CLOSURE-PRIVATE and unreachable from eval:
+         reachable: L, map, TUT_STEPS, _PTL_SAVE_DENY, and the ptl* save engine
+         NOT reachable: armies, treasury, erasedCities, CITY_COORDS, UNIT_STATS,
+                        cityDisplayName, esc, getEmpireStats, aiYearTick,
+                        advanceAiEconomy, getAiEconomyStats, applyDesertion
+     Map-layer checks must therefore assert on OBSERVABLE EFFECTS - the DOM,
+     sessionStorage, and the global save engine - not on internal variables.
+     This is the main limit on what the harness can currently cover, and the
+     reason the economy findings (AUDIT §1.2, §2.2, §2.12) have no scenario yet.
+
+   Scenario fields
+   ---------------
+   id        unique slug, also the anchor the runner reports
+   title     one line, human
+   covers    array of AUDIT.md / CLAUDE.md references this guards
+   session   object written to sessionStorage before load (JSON-encoded unless
+             the key is in RAW_SESSION_KEYS, or starts with 'ptl.')
+   local     object written to localStorage, keys auto-prefixed 'ptl.'
+   url       page to load, relative to repo root
+   waitFor   expression evaluated in the frame until truthy (or timeout)
+   setup     optional expression evaluated once after waitFor, before checks
+   checks    [{ name, expr, expect, known }]
+             `known` marks a check that is EXPECTED TO FAIL because it
+             documents an open, recorded defect. It is reported as KNOWN, not
+             FAIL, so a red run always means a regression. Give the AUDIT.md
+             reference as the value. Remove it when the defect is fixed - if a
+             `known` check starts passing, the runner says so.
+   ────────────────────────────────────────────────────────────────────────── */
+
+/* Keys the game stores as bare strings rather than JSON. Getting this wrong is
+   the easiest way to seed state the game then fails to parse. */
+var RAW_SESSION_KEYS = [
+  'playerSide', 'difficulty', 'mapYear', 'treasury', 'advancedArms', 'taxRate',
+  'salaryArrears', 'armyUidSeq', 'formationIdCounter', 'aiTreasury', 'aiArms',
+  'attackingCity', 'attackingArmyIdx', 'conqueredCityPop',
+  'lastBattleResult', 'conquestAction', 'conquestNewName', 'conquestHistory',
+  'replenishCityOverride', 'enemyTroopsKilled', 'neutralCityYear',
+  'orbitAngle', 'gameEndedOutcome'
+];
+
+/* Shorthand for "a Leaflet tooltip somewhere on the map reads exactly X". */
+function TIP(text) {
+  return 'Array.prototype.slice.call(document.querySelectorAll(".leaflet-tooltip"))' +
+         '.map(function(t){return t.textContent.trim();}).indexOf(' + JSON.stringify(text) + ') >= 0';
+}
+
+var SCENARIOS = [
+
+  /* ── Smoke: do the two big pages boot at all? ───────────────────────────
+     A page that throws during init fails every later scenario for a reason
+     unrelated to what is being tested. Run these first. */
+  {
+    id: 'smoke-map-boots',
+    title: 'ancient-map.html initialises over HTTP with Leaflet present',
+    covers: ['CLAUDE.md §9 (file:// cannot prove this)'],
+    session: { playerSide: 'greece', difficulty: 'normal' },
+    url: 'ancient-map.html',
+    waitFor: 'typeof L !== "undefined" && typeof ptlCampaignSnapshot === "function"',
+    checks: [
+      { name: 'Leaflet loaded from CDN',  expr: 'typeof L.map',        expect: 'function' },
+      { name: 'map object built',         expr: 'typeof map === "object" && map !== null', expect: true },
+      { name: 'playerSide survived',      expr: 'sessionStorage.getItem("playerSide")', expect: 'greece' },
+      { name: 'cities rendered (>20 tooltips)',
+        expr: 'document.querySelectorAll(".leaflet-tooltip").length > 20', expect: true },
+      { name: 'save engine is global',    expr: 'typeof ptlCampaignSnapshot', expect: 'function' },
+      { name: 'year label painted',
+        expr: '/\\d{3}\\s*BCE/.test(document.body.textContent)', expect: true }
+    ]
+  },
+  {
+    id: 'smoke-battle-preview',
+    title: 'line-battle.html boots in preview mode and stages no battle state',
+    covers: ['CLAUDE.md §2 (preview must never read or clear staged state)'],
+    session: { playerSide: 'greece', armyTroops: [{ hoplite: 40 }] },
+    url: 'line-battle.html?preview=1&from=map&mapType=small&city=Sardis',
+    waitFor: 'typeof _isPreview !== "undefined"',
+    checks: [
+      { name: 'preview flag set',          expr: '_isPreview',           expect: true },
+      { name: 'Phaser loaded',             expr: 'typeof Phaser.Game',   expect: 'function' },
+      { name: 'tier table intact',         expr: 'Object.keys(MAP_TROOP_COUNTS).join(",")',
+        expect: 'small,medium,large,grand,massive,greek,persian' },
+      { name: 'armyTroops NOT consumed',   expr: 'sessionStorage.getItem("armyTroops") !== null', expect: true },
+      { name: 'no handoff snapshot taken', expr: 'sessionStorage.getItem("battleHandoffSnap") === null', expect: true }
+    ]
+  },
+
+  /* ── AUDIT §1.1 — the battle verdict must not come from DOM text ─────────
+     Both scenarios deliberately reword the verdict panel to what the old
+     DOM-substring code would have misread, then assert the outcome anyway. */
+  {
+    id: 's1-1-verdict-win',
+    title: 'A BLUE win is recorded as a win with the verdict panel reworded',
+    covers: ['AUDIT §1.1', 'CLAUDE.md §5 handoff rule 5'],
+    session: { playerSide: 'greece', armyTroops: [{ hoplite: 40 }] },
+    url: 'line-battle.html?from=map&mapType=small&city=Sardis',
+    waitFor: 'typeof endBattle === "function" && typeof dismissResults === "function"',
+    setup: 'window.__nav=null; window._exitToMap=function(u){window.__nav=u;};' +
+           'sessionStorage.removeItem("lastBattleResult");' +
+           'endBattle("BLUE","normal");' +
+           'document.getElementById("results-verdict").textContent="Triumph at Sardis!";' +
+           'dismissResults();',
+    checks: [
+      { name: 'flag set by producer', expr: '_battlePlayerWon',                           expect: true },
+      { name: 'result written',       expr: 'sessionStorage.getItem("lastBattleResult")', expect: 'win' },
+      /* An offence win against a city goes to the conquest panel, NOT straight
+         back to the map - see dismissResults. Asserting navigation here was a
+         harness bug on 2026-12-25; the correct assertion is the panel. */
+      { name: 'conquest panel offered, not a map return',
+        expr: 'window.__nav === null', expect: true }
+    ]
+  },
+  {
+    id: 's1-1-verdict-loss',
+    title: 'A RED win is recorded as a loss under victorious copy, and returns to the map',
+    covers: ['AUDIT §1.1'],
+    session: { playerSide: 'greece', armyTroops: [{ hoplite: 40 }] },
+    url: 'line-battle.html?from=map&mapType=small&city=Sardis',
+    waitFor: 'typeof endBattle === "function" && typeof dismissResults === "function"',
+    setup: 'window.__nav=null; window._exitToMap=function(u){window.__nav=u;};' +
+           'sessionStorage.removeItem("lastBattleResult");' +
+           'endBattle("RED","normal");' +
+           'document.getElementById("results-verdict").textContent="You are victorious!";' +
+           'dismissResults();',
+    checks: [
+      { name: 'flag set by producer', expr: '_battlePlayerWon',                           expect: false },
+      { name: 'result written',       expr: 'sessionStorage.getItem("lastBattleResult")', expect: 'loss' },
+      { name: 'returned to the map',
+        expr: 'String(window.__nav).indexOf("ancient-map.html") === 0', expect: true }
+    ]
+  },
+  {
+    id: 's1-1-verdict-rout',
+    title: 'A rout verdict is recorded from the winner argument, not the rout copy',
+    covers: ['AUDIT §1.1'],
+    session: { playerSide: 'greece', armyTroops: [{ hoplite: 40 }] },
+    url: 'line-battle.html?from=map&defenseMode=1&mapType=small&city=Sardis',
+    waitFor: 'typeof endBattle === "function" && typeof dismissResults === "function"',
+    setup: 'window.__nav=null; window._exitToMap=function(u){window.__nav=u;};' +
+           'sessionStorage.removeItem("lastBattleResult");' +
+           'endBattle("BLUE","rout-red"); dismissResults();',
+    checks: [
+      { name: 'rout win is a win',    expr: '_battlePlayerWon',                           expect: true },
+      { name: 'result written',       expr: 'sessionStorage.getItem("lastBattleResult")', expect: 'win' },
+      { name: 'defence win returns to map',
+        expr: 'String(window.__nav).indexOf("ancient-map.html") === 0', expect: true }
+    ]
+  },
+
+  /* ── AUDIT §1.3 — imported-save script injection ─────────────────────────
+     Asserted on observable effects only: the map's erasedCities variable is
+     closure-private (see the header note). */
+  {
+    id: 's1-3-injection-blocked',
+    title: 'Markup in an erasedCities name is defanged at the parse choke point',
+    covers: ['AUDIT §1.3'],
+    session: {
+      playerSide: 'greece',
+      capturedCities: ['Sardis'],
+      erasedCities: { Sardis: {
+        newName: '<img src=x onerror="window.__PWNED=1">',
+        history: '<svg onload="window.__PWNED2=1">'
+      } }
+    },
+    url: 'ancient-map.html',
+    waitFor: 'typeof L !== "undefined" && typeof ptlCampaignSnapshot === "function"',
+    checks: [
+      { name: 'payload did not fire',       expr: 'typeof window.__PWNED === "undefined"',  expect: true },
+      { name: 'second payload inert',       expr: 'typeof window.__PWNED2 === "undefined"', expect: true },
+      { name: 'no injected <img> in DOM',   expr: 'document.querySelectorAll("img[src=\'x\']").length', expect: 0 },
+      { name: 'no injected <svg> in DOM',   expr: 'document.querySelectorAll("svg[onload]").length',    expect: 0 },
+      /* The write-back: a payload arriving in an imported save must not be
+         carried forward into the next save taken this session. */
+      { name: 'stored value defanged',
+        expr: '/[<>]/.test(JSON.parse(sessionStorage.getItem("erasedCities")).Sardis.newName)', expect: false },
+      { name: 'stored history defanged',
+        expr: '/[<>]/.test(JSON.parse(sessionStorage.getItem("erasedCities")).Sardis.history)', expect: false },
+      { name: 'snapshot would carry the clean value',
+        expr: '/[<>]/.test(JSON.stringify(ptlCampaignSnapshot().erasedCities))', expect: false }
+    ]
+  },
+  {
+    id: 's1-3-benign-name-preserved',
+    title: 'An ordinary renamed city still renders, and its text is not mangled',
+    covers: ['AUDIT §1.3 (the fix must not damage legitimate names)'],
+    session: {
+      playerSide: 'greece',
+      capturedCities: ['Sardis'],
+      erasedCities: { Sardis: { newName: 'Nea Hellas', history: 'Razed & rebuilt' } }
+    },
+    url: 'ancient-map.html',
+    waitFor: 'typeof L !== "undefined" && typeof ptlCampaignSnapshot === "function"',
+    checks: [
+      { name: 'renamed city shows on the map', expr: TIP('Nea Hellas'), expect: true },
+      { name: 'original name no longer shown', expr: TIP('Sardis'),     expect: false },
+      { name: 'ampersand preserved, not escaped',
+        expr: 'JSON.parse(sessionStorage.getItem("erasedCities")).Sardis.history', expect: 'Razed & rebuilt' },
+      { name: 'no needless rewrite of a clean name',
+        expr: 'JSON.parse(sessionStorage.getItem("erasedCities")).Sardis.newName', expect: 'Nea Hellas' }
+    ]
+  },
+
+  /* ── Save contract — the deny list must actually hold ──────────────────── */
+  {
+    id: 'save-denylist-holds',
+    title: 'A campaign snapshot excludes transient battle keys and ptl.* keys',
+    covers: ['CLAUDE.md §5 save system'],
+    session: {
+      playerSide: 'greece', mapYear: '499', treasury: '50000',
+      /* transient handoff keys that must NOT be captured */
+      armyTroops: [{ hoplite: 10 }], lastBattleResult: 'win',
+      battleCasualties: { melee: 3 }, conquestHistory: 'razed',
+      enemyTroopsKilled: '120', replenishCityOverride: 'Sardis',
+      /* sessionStorage-resident ptl.* camera keys, excluded by prefix */
+      'ptl.preBattleLat': '38.4', 'ptl.preBattleZoom': '7'
+    },
+    url: 'ancient-map.html',
+    waitFor: 'typeof ptlCampaignSnapshot === "function"',
+    setup: 'window.__snap = ptlCampaignSnapshot();',
+    checks: [
+      { name: 'persistent key captured',    expr: 'window.__snap.hasOwnProperty("playerSide")',       expect: true },
+      { name: 'treasury captured',          expr: 'window.__snap.hasOwnProperty("treasury")',         expect: true },
+      { name: 'armyTroops excluded',        expr: 'window.__snap.hasOwnProperty("armyTroops")',       expect: false },
+      { name: 'lastBattleResult excluded',  expr: 'window.__snap.hasOwnProperty("lastBattleResult")', expect: false },
+      { name: 'battleCasualties excluded',  expr: 'window.__snap.hasOwnProperty("battleCasualties")', expect: false },
+      { name: 'enemyTroopsKilled excluded', expr: 'window.__snap.hasOwnProperty("enemyTroopsKilled")', expect: false },
+      { name: 'replenish override excluded', expr: 'window.__snap.hasOwnProperty("replenishCityOverride")', expect: false },
+      { name: 'ptl.* camera excluded',      expr: 'window.__snap.hasOwnProperty("ptl.preBattleLat")', expect: false },
+      /* Open gap: conquestHistory is transient but absent from _PTL_SAVE_DENY.
+         Narrow in practice because init clears it before a save can be taken,
+         but the deny list is the contract and this is a hole in it. */
+      { name: 'conquestHistory excluded',   expr: 'window.__snap.hasOwnProperty("conquestHistory")',
+        expect: false, known: 'AUDIT §5 handoff gap - conquestHistory is not in _PTL_SAVE_DENY' }
+    ]
+  }
+];
+
+if (typeof window !== 'undefined') { window.SCENARIOS = SCENARIOS; window.RAW_SESSION_KEYS = RAW_SESSION_KEYS; }

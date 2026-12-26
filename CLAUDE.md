@@ -3,10 +3,14 @@
 A browser game about ancient warfare: a Leaflet campaign map over the Achaemenid
 world (499 BCE) that hands off to a Phaser real-time line-battle simulator.
 
-There is **no build step, no package manager, no tests, and no server-side
-code**. Four hand-written HTML files, each a self-contained monolith of inline
-CSS + inline JS, are the whole game. Open `index.html` in a browser (or serve the
-directory with any static file server) and it runs.
+There is **no build step, no package manager, and no server-side code**. Four
+hand-written HTML files, each a self-contained monolith of inline CSS + inline JS,
+are the whole game. Open `index.html` in a browser (or serve the directory with
+any static file server) and it runs.
+
+The game ships no tests. `tools/` holds an audit harness - a static server and a
+browser-based scenario runner - but it is not wired into the game in any way and
+the game does not reference it. See `tools/README.md` and §9.
 
 > This document was written from a complete line-by-line read of all four files.
 > It is meant to steer an audit, so it records not only how the game is built but
@@ -23,9 +27,10 @@ directory with any static file server) and it runs.
 |---|---|---|---|
 | `index.html` | 32 KB | 639 | Title screen: faction choice, difficulty, load/import saved games |
 | `intro.html` | 67 KB | 1,386 | Cinematic prologue (Leaflet camera flying between beats), then "Begin Campaign" |
-| `ancient-map.html` | 931 KB | 17,794 | **The campaign layer** |
-| `line-battle.html` | 897 KB | 17,782 | **The battle layer** |
+| `ancient-map.html` | 931 KB | 17,818 | **The campaign layer** |
+| `line-battle.html` | 897 KB | 17,794 | **The battle layer** |
 | `icons/` | — | — | `apple-touch-icon.png`, `icon-192.png`, `icon-512.png`, `icon-512-maskable.png` |
+| `tools/` | 34 KB | 690 | **Audit harness** - static server + browser scenario runner. Not part of the game; see `tools/README.md` |
 | `.gitattributes` | 66 B | — | `* text=auto` |
 
 External dependencies are loaded from CDN, never vendored: Leaflet 1.9.4
@@ -680,12 +685,15 @@ it. A new persistent campaign key needs nothing — `sessionStorage.clear()` and
 the snapshot walk both handle it automatically. Never write an unprefixed
 localStorage key.
 
-**Verifying.** There are no tests and no build, so the check is running it — and
-it *is* worth running. Serve the folder statically:
+**Verifying.** There is no build and the game ships no tests, so the check is
+running it — and it *is* worth running. Start the harness server:
 
-```bash
-python -m http.server 8000
+```powershell
+powershell -ExecutionPolicy Bypass -File tools/serve.ps1
 ```
+
+then open `http://127.0.0.1:8123/tools/harness.html`. Any other static server
+works too; the harness only has to be same-origin with the game.
 
 `file://` mostly works — no fetch, no module loading, no service worker — but
 **the CDN dependencies may not load from a `file://` origin**, and without Leaflet
@@ -695,14 +703,41 @@ machine — and on the author's, **neither is** — a twenty-line PowerShell
 `System.Net.HttpListener` script serves the folder well enough; bind it to
 `127.0.0.1` on a spare port and point the browser there.
 
-Driving the page from a browser's console is the fastest way to test a handoff
-change without playing to it: seed `sessionStorage`, navigate to
-`ancient-map.html` or `line-battle.html` directly, then read state back. Both
-layers keep their top-level `let`/`var` in script scope, so a bare identifier
-(`_battlePlayerWon`, `erasedCities`) is readable from the console, and
-`function`-declared globals like `_exitToMap` can be stubbed to intercept a
-navigation. The install guard only fires in a standalone launch, so a plain tab
-needs nothing but `playerSide` in `sessionStorage`.
+**There is a harness: use it.** `tools/` holds a static server and a
+browser-based scenario runner (`tools/harness.html`) that seeds storage, loads a
+game page in an iframe and evaluates assertions against it. `tools/README.md` has
+the details. Run it before and after any change to the handoff, the save engine
+or the escaping, and add a scenario for whatever you touched. A run is green only
+when there is no regression: checks that document an open defect are tagged
+`known` and counted separately, so a red run always means something broke.
+
+Driving a page from the console by hand is still the fastest way to probe a
+one-off: seed `sessionStorage`, navigate to `ancient-map.html` or
+`line-battle.html` directly, then read state back. The install guard only fires
+in a standalone launch, so a plain tab needs nothing but `playerSide` in
+`sessionStorage`. `function`-declared globals like `_exitToMap` are real window
+properties and can be stubbed to intercept a navigation.
+
+**But the two layers are not equally reachable, and this is easy to get wrong**
+*(measured 2026-12-25, correcting an earlier claim in this file)*:
+
+- `line-battle.html` keeps its state in top-level `let`/`const`. Global `eval`
+  sees those, so `_battlePlayerWon`, `MELEE_RANGE`, `playerSide`,
+  `MAP_TROOP_COUNTS` and `_isPreview` all read correctly from the console.
+- `ancient-map.html` wraps almost everything in
+  `window.addEventListener('load', function() { ... })` (opens ~l.568), so its
+  campaign state is **closure-private**. Only `L`, `map`, `TUT_STEPS`,
+  `_PTL_SAVE_DENY` and the `ptl*` save engine are global. `armies`, `treasury`,
+  `erasedCities`, `CITY_COORDS`, `UNIT_STATS`, `cityDisplayName`, `esc`,
+  `getEmpireStats`, `aiYearTick`, `advanceAiEconomy`, `getAiEconomyStats` and
+  `applyDesertion` are **not** readable or callable from the console at all.
+
+So a map-layer check has to assert on observable effects - the DOM, 
+`sessionStorage`, and the global save engine - not on internal variables. Note
+that a `let` is not a property of `window` either: `frame._battlePlayerWon` is
+`undefined` whatever the value is, while `frame.eval('_battlePlayerWon')` is
+correct. A check written the first way compares `undefined` to `undefined` and
+passes without testing anything.
 
 For a security or injection finding, **reproduce before fixing and again after**:
 stash the fix, confirm the payload fires, restore it, confirm it does not. The

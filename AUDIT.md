@@ -321,8 +321,8 @@ pressure is the counterweight. **Do not "fix" this to be ownership-based.** The
 related hard-coding at §2.10 — revolted cities always defend with Persian unit
 types — follows from the same decision and is equally intended.
 
-### 2.12 The AI spending priority chain is half-built
-**CONFIRMED 2026-12-25.** `ancient-map.html`
+### 2.12 The AI spending priority chain is missing its arrears link
+**CONFIRMED 2026-12-25; scope narrowed by the owner 2026-12-25.** `ancient-map.html`
 Anchor: `function aiYearTick()` (**1 match**)
 
 Checked against the intended chain **salaries → arrears → temples → recruitment →
@@ -339,22 +339,29 @@ mercenaries**. `aiYearTick` runs, in order:
 | 7 | `aiAllocateAndPayTempleGifts()` | **temples — last, not third** |
 
 So two of the five links hold. Salaries genuinely come first, and recruitment
-genuinely precedes mercenaries. The two departures:
+genuinely precedes mercenaries. One link is genuinely missing, and one is a
+deliberate departure:
 
-- **Arrears are absent entirely** (§2.2).
-- **Temples are last, not third.** `aiAllocateAndPayTempleGifts` is now a one-line
-  wrapper around `aiBuildTemples`, called with the comment "last — spends whatever
-  aiTreasury is left". The only protection is inside `aiBuildTemples`:
-  `if (aiTreasury - bd.cost < AI_TEMPLE_RESERVE) continue;` with
-  `AI_TEMPLE_RESERVE = 30000`. That reserve is pointed the wrong way for the
-  intended chain — it protects *armies from temples*, when the chain wants temples
-  funded *before* armies. Combined with uncapped mercenary buying at step 5,
-  temple research is the residual claimant, which is the opposite of third place.
+- **Arrears are absent entirely** (§2.2). This is the only part of the chain the
+  owner has asked to be closed.
+- **Temples are last, not third — AND THAT IS NOW THE INTENDED ORDER.** The owner
+  reviewed this on 2026-12-25 and chose to keep temple building where it sits,
+  as the residual claimant after recruitment and mercenaries. So the ordering
+  below is recorded as built, not as a defect. Do not reorder it.
 
-*Fix shape:* move the `aiBuildTemples()` call above `aiRaiseArmies()`, and replace
-`AI_TEMPLE_RESERVE` with a recruitment floor on the other side of the ledger. Note
-the reserve currently also gates *whether a temple is started at all*, so moving
-the call without re-pointing the reserve would stall temple building outright.
+  For the record, since it shapes any future change: `aiAllocateAndPayTempleGifts`
+  is now a one-line wrapper around `aiBuildTemples`, called with the comment
+  "last - spends whatever aiTreasury is left". The only protection is inside
+  `aiBuildTemples`: `if (aiTreasury - bd.cost < AI_TEMPLE_RESERVE) continue;` with
+  `AI_TEMPLE_RESERVE = 30000`, which gates *whether a temple is started at all*.
+  It protects armies from temples rather than the reverse. Should the chain ever
+  be reordered, that reserve has to be re-pointed in the same change or temple
+  building stalls outright.
+
+*Fix shape:* **arrears only** (§2.2). No reordering, no change to
+`AI_TEMPLE_RESERVE`. With temples confirmed as the residual claimant, the
+uncapped mercenary buying at step 5 (§2.3) becomes the thing that starves them,
+which makes §2.3 the companion fix rather than a chain-order change.
 
 *Also found while tracing this:* `AI_TEMPLE_GIFT_WEIGHTS` and
 `TEMPLE_GIFT_MAX_PER_YEAR`-driven AI allocation are dead — the gift-allocation body
