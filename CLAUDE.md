@@ -285,19 +285,12 @@ consumers, and `blueStartStr` / `redStartStr` are its battle-start snapshots:
 3. the **AI's** `ownStrengthFrac` / `enemyStrengthFrac` (`_aiComputeBattleState`),
 4. `_startCountdown`'s initial snapshot.
 
-**Consumer 3 does not actually implement the formula — measured 2026-12-26.**
-`_aiComputeBattleState` diverges three ways: it applies **no `hp`/`maxHp`
-factor at all**, it **skips generals** while `_startCountdown`'s denominator
-counts them at `GENERAL_DMG` 20, and its null fallback is `s.dmg`, a field
-nothing in the file ever assigns. Measured on a `small` Persian garrison the
-AI reads `ownStrengthFrac` **0.5833 at full health with no losses**, still
-0.5833 with every unit at 1 hp, and 0.3958 when 3 of 8 die while the rest stay
-healthy — against a canonical 1.0000 / 0.0041 / 0.8125. So the AI is reading a
-different battle from the HUD and the rout check, in both directions. Do not
-reason about AI strength thresholds as if they track the bars; `AUDIT.md` §2.1
-has the trace, the numbers and a harness scenario (`s2-1-ai-strength-view`).
-There are **five** write sites of the formula, not four — `_aiScanWeakSector`
-carries a second copy of the AI's version.
+**Consumers 2 and 3 share `unitStrength(s)`** (fixed 2026-12-26, `AUDIT.md` §2.1; the
+AI used to ignore hp and leave generals out, so it read a healthy small garrison as
+58%). The rout check and `_startDmg` keep their own copies of the same formula: change
+one, change all. The AI's `forceRatio` deliberately leaves generals out. A general has no
+`unitDmg` or `maxHp` property, so any new strength maths must go through
+`unitDmgRating` / `unitMaxHp` or it yields `NaN`.
 
 Note the distinction `_startCountdown` establishes: `blueStart`/`redStart` are
 **formation counts**; `blueStartStr`/`redStartStr` are **Σ damage**. The rout
@@ -669,8 +662,8 @@ Change one, change the other:
 Beyond these marked duplicates, the following are *unmarked* repetitions found
 while reading, and are the likeliest places for a change to be applied once and
 missed elsewhere: five army-marker geometry copies and five capital hard-codings
-in the map; five write sites of the Σ(dmg × hpFrac) strength formula, three of
-which agree and two of which are the AI's own divergent copy (§2.1); the
+in the map; three write sites of the Σ(dmg × hpFrac) strength formula
+(`unitStrength`, the rout check, `_startDmg`), which agree; the
 7×-copied per-renderer territory tint + vignette; the 7×-copied slinger volley
 block.
 

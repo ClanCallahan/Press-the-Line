@@ -14203,7 +14203,8 @@ function _aiResetState() {
 // Snapshot battlefield state for the tactical AI. Single iteration over
 // soldiers; cheap enough to run each tactical tick (every ~30 frames).
 function _aiComputeBattleState(time) {
-  let aStr = 0, bStr = 0;
+  let aStr = 0, bStr = 0;   // without generals - feeds forceRatio
+  let aGen = 0, bGen = 0;   // generals count toward the strength fractions, as on the side bars
   let aMx = 0, aMy = 0, aMn = 0;
   let bMx = 0, bMy = 0, bMn = 0;
   let aMeleeEngaged = 0;
@@ -14213,11 +14214,15 @@ function _aiComputeBattleState(time) {
   let aSkirmN = 0;
   let aFlankTopN = 0, aFlankBotN = 0;
   for (const s of soldiers) {
-    if (!s.alive || !s.container?.active || s.kind === 'general') continue;
+    if (!s.alive || !s.container?.active) continue;
+    const str = unitStrength(s);
+    if (s.kind === 'general') {
+      if (s.team === 'A') aGen += str; else bGen += str;
+      continue;
+    }
     const x = s.container.x, y = s.container.y;
-    const dmg = (s.unitDmg != null ? s.unitDmg : s.dmg) || 0;
     if (s.team === 'A') {
-      aStr += dmg;
+      aStr += str;
       if (s.kind === 'archer' || (s.kind === 'cavalry' && (s.hasBow || s.hasJavelin) && !s.firesInMelee)) aSkirmN++;
       if (s.kind === 'melee') {
         aMx += x; aMy += y; aMn++;
@@ -14232,7 +14237,7 @@ function _aiComputeBattleState(time) {
         }
       }
     } else {
-      bStr += dmg;
+      bStr += str;
       if (s.kind === 'melee') {
         bMx += x; bMy += y; bMn++;
         if (s.isEngaged) bMeleeEngaged++;
@@ -14252,8 +14257,8 @@ function _aiComputeBattleState(time) {
   if (bSkirmN > 0)   { bSkirmCx /= bSkirmN; bSkirmCy /= bSkirmN; }
   return {
     aStr, bStr,
-    ownStrengthFrac:   redStartStr  > 0 ? bStr / redStartStr  : 1,
-    enemyStrengthFrac: blueStartStr > 0 ? aStr / blueStartStr : 1,
+    ownStrengthFrac:   redStartStr  > 0 ? (bStr + bGen) / redStartStr  : 1,
+    enemyStrengthFrac: blueStartStr > 0 ? (aStr + aGen) / blueStartStr : 1,
     forceRatio:        aStr > 0 ? bStr / aStr : 99,
     aMeleeEngagedFrac: aMn > 0 ? aMeleeEngaged / aMn : 0,
     bMeleeEngagedFrac: bMn > 0 ? bMeleeEngaged / bMn : 0,
@@ -14269,7 +14274,7 @@ function _aiComputeBattleState(time) {
 // Scan the player (team A) melee line for its weakest vertical sector, so the
 // AI can aim its cavalry hook (#1) and a melee concentration sub-group (#2) at
 // the thinnest point. Splits the player melee's own y-span into three bands,
-// sums strength (dmg) per band, and reports the lightest — but only flags
+// sums strength (damage x remaining soldiers) per band, and reports the lightest — but only flags
 // concentrate=true when that band is clearly lighter than the mean (else the
 // line is even, no weak point worth exploiting). Validated in scan_harness.js.
 function _aiScanWeakSector() {
@@ -14279,8 +14284,7 @@ function _aiScanWeakSector() {
     if (!s.alive || !s.container?.active) continue;
     if (s.team !== 'A' || s.kind !== 'melee') continue;
     const y = s.container.y;
-    const dmg = (s.unitDmg != null ? s.unitDmg : s.dmg) || 0;
-    melee.push({ y, dmg });
+    melee.push({ y, str: unitStrength(s) });
     if (y < yMin) yMin = y;
     if (y > yMax) yMax = y;
   }
@@ -14295,7 +14299,7 @@ function _aiScanWeakSector() {
   ];
   for (const m of melee) {
     const b = m.y < bands[0].hi ? bands[0] : (m.y < bands[1].hi ? bands[1] : bands[2]);
-    b.str += m.dmg; b.n++; b.cy += m.y;
+    b.str += m.str; b.n++; b.cy += m.y;
   }
   for (const b of bands) if (b.n > 0) b.cy /= b.n;
   const mean = (bands[0].str + bands[1].str + bands[2].str) / 3;
@@ -16460,34 +16464,38 @@ function showHUD(visible) {
   }
 }
 
+// Strength = sum of each unit's variant damage rating × its remaining health fraction.
+// Must match the rout check so the side bars drop in lockstep with
+// rout eligibility. Falls back to class defaults for legacy/free-play spawns.
+// Shared by the side bars and the enemy AI's own reading (AUDIT.md 2.1).
+function unitDmgRating(s) {
+  if (s.unitDmg != null) return s.unitDmg;
+  if (s.kind==='melee')   return MELEE_DMG;
+  if (s.kind==='archer')  return ARCHER_DMG;
+  if (s.kind==='cavalry') return CAVALRY_DMG;
+  if (s.kind==='general') return GENERAL_DMG;
+  return 0;
+}
+function unitMaxHp(s) {
+  if (s.maxHp != null) return s.maxHp;
+  if (s.kind==='melee')   return MELEE_HP;
+  if (s.kind==='archer')  return ARCHER_HP;
+  if (s.kind==='cavalry') return CAVALRY_HP;
+  if (s.kind==='general') return GENERAL_HP;
+  return MELEE_HP;
+}
+function unitStrength(s) {
+  return unitDmgRating(s) * Math.max(0, Math.min(1, s.hp / unitMaxHp(s)));
+}
+
 function updateHUD() {
   if (!battleStarted || battleOver) return;
 
-  // Strength = sum of each unit's variant damage rating × its remaining health fraction.
-  // Must match the rout check (line ~1478) so the side bars drop in lockstep with
-  // rout eligibility. Falls back to class defaults for legacy/free-play spawns.
-  function unitDmgRating(s) {
-    if (s.unitDmg != null) return s.unitDmg;
-    if (s.kind==='melee')   return MELEE_DMG;
-    if (s.kind==='archer')  return ARCHER_DMG;
-    if (s.kind==='cavalry') return CAVALRY_DMG;
-    if (s.kind==='general') return GENERAL_DMG;
-    return 0;
-  }
-  function unitMaxHp(s) {
-    if (s.maxHp != null) return s.maxHp;
-    if (s.kind==='melee')   return MELEE_HP;
-    if (s.kind==='archer')  return ARCHER_HP;
-    if (s.kind==='cavalry') return CAVALRY_HP;
-    if (s.kind==='general') return GENERAL_HP;
-    return MELEE_HP;
-  }
   function strengthScore(team) {
     return soldiers
       .filter(function(s){ return s.alive && s.team === team; })
       .reduce(function(sum, s) {
-        var hpFrac = Math.max(0, Math.min(1, s.hp / unitMaxHp(s)));
-        return sum + unitDmgRating(s) * hpFrac;
+        return sum + unitStrength(s);
       }, 0);
   }
 

@@ -471,16 +471,14 @@ var SCENARIOS = [
         expect: false, known: 'AUDIT §5 handoff gap - conquestHistory is not in _PTL_SAVE_DENY' }
     ]
   },
-  /* ── AUDIT §2.1 — the AI reads a different strength than everyone else ──────
+  /* ── AUDIT §2.1 — the AI must read the same strength as everyone else ───────
      Builds a real `small` Persian garrison plus both generals with the actual
      createUnit / UNIT_STATS, sets blueStartStr / redStartStr exactly as
-     _startCountdown does, then calls the AI's own state function. The two
-     `known` checks encode the two live divergences: generals land in the
-     denominator but not the numerator (c), and there is no health weighting at
-     all (b). The plain checks pin the arithmetic so it cannot drift unnoticed. */
+     _startCountdown does, then calls the AI's own state function. Generals count
+     in the two fractions, as on the side bars, but not in forceRatio. */
   {
     id: 's2-1-ai-strength-view',
-    title: 'The AI reads a different strength than the rout check and the HUD',
+    title: 'The AI reads the same strength as the rout check and the HUD',
     covers: ['AUDIT §2.1', 'CLAUDE.md §4 (canonical strength metric)'],
     session: { playerSide: 'greece', armyTroops: [{ hoplite: 10 }] },
     url: 'line-battle.html?from=map&mapType=small&city=Sardis',
@@ -508,18 +506,60 @@ var SCENARIOS = [
       /* Arithmetic pins — these must keep passing. 5x3 + 2x4 + 1x5 = 28 army,
          + GENERAL_DMG 20 = 48 in the denominator. */
       { name: 'redStartStr includes the general',  expr: 'redStartStr',          expect: 48 },
-      { name: 'AI numerator excludes the general', expr: 'window.__full.bStr',   expect: 28 },
+      { name: 'the army total leaves the general out', expr: 'window.__full.bStr', expect: 28 },
+      { name: 'so does the comparison of the two armies',
+        expr: 'window.__full.forceRatio === window.__full.bStr / window.__full.aStr', expect: true },
       { name: 'general carries no unitDmg at all',
         expr: 'typeof soldiers.filter(function(s){return s.team==="B"&&s.kind==="general";})[0].unitDmg',
         expect: 'undefined' },
-      /* §2.1(c): at full health with zero casualties the AI should read 1.0. */
       { name: 'own strength is 1.0 at full health, no losses',
-        expr: '+window.__full.ownStrengthFrac.toFixed(4)', expect: 1,
-        known: 'AUDIT §2.1(c) - generals are in the denominator but not the numerator; reads 0.5833' },
-      /* §2.1(b): wounding the whole army to 1 hp must move the reading. */
-      { name: 'own strength falls when the whole army is at 1 hp',
-        expr: 'window.__hurt.ownStrengthFrac < window.__full.ownStrengthFrac', expect: true,
-        known: 'AUDIT §2.1(b) - no health weighting; the reading does not move until units die' }
+        expr: '+window.__full.ownStrengthFrac.toFixed(4)', expect: 1 },
+      { name: "so is the reading of the player's army",
+        expr: '+window.__full.enemyStrengthFrac.toFixed(4)', expect: 1 },
+      { name: 'with every unit at 1 hp it reads almost nothing',
+        expr: '+window.__hurt.ownStrengthFrac.toFixed(4)', expect: 0.0041 }
+    ]
+  },
+  {
+    /* 5 hoplite / 2 toxotai / 1 hippeus used to read 0.6875 at full health,
+       under the 0.70 a Greek AI needs. The thresholds are pinned because each
+       battle jitters them. */
+    id: 's2-1-greek-garrison-can-charge',
+    title: 'A healthy small Greek garrison charges a badly worn player army',
+    covers: ['AUDIT §2.1'],
+    session: { playerSide: 'persia', armyTroops: [{ saparabara: 10 }] },
+    url: 'line-battle.html?from=map&mapType=small&city=Thebes',
+    waitFor: 'typeof _aiComputeBattleState === "function" && typeof createUnit === "function"' +
+             ' && typeof soldiers === "object" && gameScene && !!gameScene.add',
+    setup:
+      'soldiers.length = 0;' +
+      'window.__mk = function(team,kind,sub,n){ for(var i=0;i<n;i++){' +
+      '  soldiers.push(createUnit(gameScene, (team==="B"?1000:400), 200+i*100, team, kind, sub)); } };' +
+      'window.__mk("B","melee","hoplite",5); window.__mk("B","archer","toxotai",2);' +
+      'window.__mk("B","cavalry","hippeus",1); window.__mk("B","general",undefined,1);' +
+      'window.__mk("A","melee","saparabara",9); window.__mk("A","general",undefined,1);' +
+      'window.__tot = function(t){ return soldiers.filter(function(s){return s.team===t;})' +
+      '  .reduce(function(n,s){ return n + (s.unitDmg != null ? s.unitDmg : GENERAL_DMG); }, 0); };' +
+      'blueStartStr = window.__tot("A"); redStartStr = window.__tot("B");' +
+      'Object.assign(activeDoctrine("B").stateMachine, { chargeEnemyStrengthMax: 0.50, chargeOwnStrengthMin: 0.70, marchAfterArcherFireSec: 0 });' +
+      'window.__order = function(){ enemyOrder = "hold"; routWarning = false; _aiState.lastOrderChange = -1e9; _aiState.battleStartTime = 0;' +
+      '  _aiUpdateOrder(_aiComputeBattleState(10000), 10000); return enemyOrder; };' +
+      'window.__o = { fresh: window.__order(), even: _aiScanWeakSector().concentrate };' +
+      /* Wear down the top third of the line only: no unit is lost, so no gap. */
+      'var a = soldiers.filter(function(s){ return s.team==="A" && s.kind==="melee"; });' +
+      'a.slice(0,3).forEach(function(s){ s.hp = s.maxHp * 0.1; });' +
+      'window.__o.weak = _aiScanWeakSector();' +
+      'soldiers.forEach(function(s){ if (s.team==="A") s.hp = (s.maxHp || GENERAL_HP) * 0.2; });' +
+      'window.__o.worn = window.__order();' +
+      'soldiers.forEach(function(s){ if (s.team==="B") s.hp = (s.maxHp || GENERAL_HP) * 0.4; });' +
+      'window.__o.bothWorn = window.__order();',
+    checks: [
+      { name: 'against a fresh army it only marches',       expr: 'window.__o.fresh', expect: 'march' },
+      { name: 'against an army at 20% it charges',          expr: 'window.__o.worn', expect: 'charge' },
+      { name: 'but not when it is worn down itself',        expr: 'window.__o.bothWorn', expect: 'march' },
+      { name: 'an even line has no weak spot',              expr: 'window.__o.even', expect: false },
+      { name: 'a worn-down third is found as the weak spot',
+        expr: 'window.__o.weak.concentrate + " " + window.__o.weak.weakSide', expect: 'true top' }
     ]
   },
   /* ── AUDIT §1.4 — the year latch does not survive a reload ──────────────────
