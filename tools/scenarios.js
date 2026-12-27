@@ -262,7 +262,7 @@ var ENEMY_ICON = '[].find.call(document.querySelectorAll(".leaflet-marker-icon")
    Athens). One AI unit of hoplites is worth 3,000 strength and one of saparabara 1,500,
    so against 10 hoplites 60 saparabara are exactly 3 to 1 and 40 exactly 2 to 1. One year tick runs the decision once. Deep in
    debt, the AI cannot recruit and blur the sums. */
-var AT = { Miletus: [37.52, 27.28], Sardis: [38.49, 28.04], Athens: [38, 23.73], Corinth: [37.94, 22.93], Susa: [32.19, 48.26] };
+var AT = { Miletus: [37.52, 27.28], Smyrna: [38.42, 27.14], Sardis: [38.49, 28.04], Athens: [38, 23.73], Corinth: [37.94, 22.93], Susa: [32.19, 48.26] };
 function GREEKS(city, n, extra) {
   var a = { cityName: city, lat: AT[city][0], lon: AT[city][1], faction: 'G', role: 'garrison', troops: { hoplite: n }, xp: {},
             movePath: null, moveSegIdx: 0, moveFrac: 0, moveAction: null, moveDestName: null };
@@ -1324,6 +1324,21 @@ var SCENARIOS = [
     [GREEKS('Athens', 50)], [PERSIANS('Corinth', 20)],
     [ { name: 'it marches on Corinth', expr: 'window.__m.moveDestName', expect: 'Corinth' },
       { name: 'it will attack there',  expr: 'window.__m.strikeTarget', expect: '37.94,22.93' } ], { capturedCities: ['Corinth'] }),
+  /* With Marathon taken, the Greek cities of Anatolia are a network of their own and
+     Miletus is its largest city. */
+  FALLBACK('ai-fallback-cut-off', 'Cut off from the capital, it falls back one city toward the largest city in its supply network',
+    [GREEKS('Smyrna', 10)], [PERSIANS('Sardis', 60)],
+    [ { name: 'it falls back toward Miletus', expr: FELL, expect: 'falls back to Ephesus' } ], { capturedCities: ['Marathon'] }),
+  FALLBACK('ai-fallback-cut-off-own-network', 'A larger city in another network does not count',
+    [GREEKS('Smyrna', 10)], [PERSIANS('Sardis', 60)],
+    [ { name: 'it falls back to Atarneus, not toward Miletus', expr: FELL, expect: 'falls back to Atarneus' } ], { capturedCities: ['Marathon', 'Ephesus'] }),
+  FALLBACK('ai-fallback-cut-off-stands', 'Already in the largest city of a cut-off network, it stands there',
+    [GREEKS('Miletus', 10)], [PERSIANS('Sardis', 60)],
+    [ { name: 'it is falling back but does not march', expr: '!!window.__m.fallFrom && !window.__m.movePath', expect: true } ], { capturedCities: ['Marathon'] }),
+  FALLBACK('ai-fallback-cut-off-recruiting', 'Recruiting in the largest city does not send the army on to the next largest',
+    [GREEKS('Miletus', 10)], [PERSIANS('Sardis', 60)],
+    [ { name: 'it stays in Miletus', expr: '!!window.__m.fallFrom && !window.__m.movePath', expect: true } ],
+    { capturedCities: ['Marathon'], cityPopReductions: { Miletus: 20000 } }),
   FALLBACK('ai-fallback-waits', 'Having fallen back, it waits while the danger it left is still there',
     [GREEKS('Athens', 10, { fallFrom: '37.52,27.28' })], [PERSIANS('Sardis', 60)],
     [ { name: 'it still waits', expr: 'window.__m.fallFrom || null', expect: '37.52,27.28' },

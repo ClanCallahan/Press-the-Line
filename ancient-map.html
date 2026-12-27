@@ -9119,7 +9119,8 @@ function troopIconSVG(sub, px) {
   // direction. City garrisons count for neither side. At AI_FALLBACK_RATIO to 1, or
   // worse than AI_BEATEN_RATIO to 1 if it lost a battle in the last year, it falls back
   // one friendly city at a time along the road to its capital, until the ratio is no
-  // longer broken. Armies in the capital never fall back.
+  // longer broken. Cut off from the capital, it heads for the largest city in its own
+  // supply network instead. Armies in the capital never fall back.
   //
   // Fields on an enemyArmies[] entry: fallFrom (node it fell back from; set while it is
   // falling back), beatenAt (aiNow() of its last defeat), hunt (node of the player army
@@ -9207,6 +9208,30 @@ function troopIconSVG(sub, px) {
     return best;
   }
 
+  // The largest AI city that can be reached from fromKey without crossing a city the AI
+  // does not hold: the same network computeEnemySupplyStatus feeds armies from. Ranked by
+  // size before recruiting and growth: Miletus and Ephesus are nearly level, so counting
+  // recruits made an army march back and forth between them.
+  function aiLargestCityInNetwork(fromKey) {
+    var seen = {}, queue = [fromKey], best = null, bestPop = -1;
+    seen[fromKey] = true;
+    while (queue.length) {
+      (adjacency[queue.shift()] || []).forEach(function(nk) {
+        var f = factionLookup[nk];
+        if (seen[nk] || (f && f !== ENEMY_FACTION)) return;
+        seen[nk] = true;
+        queue.push(nk);
+      });
+    }
+    cityMarkerRegistry.forEach(function(reg) {
+      var k = reg.lat + ',' + reg.lon;
+      if (!seen[k] || factionLookup[k] !== ENEMY_FACTION) return;
+      var pop = getEffectiveCityPop(reg.name) + (cityPopReductions[reg.name] || 0);
+      if (pop > bestPop) { best = k; bestPop = pop; }
+    });
+    return best;
+  }
+
   // Runs with every AI re-order: who falls back, who returns, who goes after player
   // armies near the capital, and where stray reinforcements go.
   function aiBalancePass(aiState) {
@@ -9244,14 +9269,17 @@ function troopIconSVG(sub, px) {
         a.role = 'garrison';
       }
       if (a.movePath) return;                                             // already on its way
+      // Cut off from the capital, make for the largest city in this supply network, and
+      // stand there: there is nowhere better to go.
       var path = findEnemyPathKeys(me.key, ENEMY_CAPITOL_KEY), stop = -1;
+      if (!path) {
+        var big = aiLargestCityInNetwork(me.key);
+        path = big && !aiAtKey(a, big) ? findEnemyPathKeys(me.key, big) : null;
+      }
       for (var i = 0; path && i < path.length && stop < 0; i++) {
         if (isCity[path[i]] && factionLookup[path[i]] === ENEMY_FACTION && !aiAtKey(a, path[i])) stop = i;
       }
-      if (stop >= 0) { aiMarch(a, path.slice(0, stop + 1), nameAt[path[stop]]); return; }
-      // Cut off from the capital: make for the nearest city still held, and stand there.
-      var reg = nearestRoadCity(a.lat, a.lon, ENEMY_FACTION, null);
-      if (reg && !aiAtKey(a, reg.lat + ',' + reg.lon)) aiMarch(a, findEnemyPathKeys(me.key, reg.lat + ',' + reg.lon), reg.name);
+      if (stop >= 0) aiMarch(a, path.slice(0, stop + 1), nameAt[path[stop]]);
     });
     [ 'strikeArmyIdx', 'raidArmyIdx' ].forEach(function(f) {
       var s = enemyArmies[aiState[f]];

@@ -117,7 +117,8 @@ Roughly in file order:
   **An outmatched AI army falls back** (owner rule, 2026-12-27, `AUDIT.md` §2.17).
   `aiBalancePass` runs with every AI re-order: field armies within a 4-city chain are
   compared by strength, 3 to 1 sends an army back one city at a time toward its capital
-  (2 to 1 if beaten within a year), and `fallFrom` makes it wait until the place it left
+  (2 to 1 if beaten within a year), or toward the largest city in its supply network when
+  cut off from the capital, and `fallFrom` makes it wait until the place it left
   is safe. Clearing `fallFrom` early makes armies bounce. The capital is always held,
   and player armies within a year's march of it are attacked. The older
   `aiState.momentum` / `doctrine` score never leaves its default; do not reason about AI

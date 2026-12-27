@@ -932,10 +932,13 @@ balance of power around it (`aiBalancePass`, anchor `var AI_CHAIN_CITIES   = 4;`
 - Falling-back armies come first for recruits, mercenaries and healing.
 - An army in the capital never falls back. Player armies within a year's march of the
   capital are attacked by the nearest free armies, unless even together they face 3 to 1.
-- Cut off from the capital, an army makes for the nearest city still held.
+- Cut off from the capital, an army falls back the same way toward the largest city in
+  its own supply network, and stands there once it arrives (`aiLargestCityInNetwork`).
+  Cities are ranked by size before recruiting: on current population an army marched back
+  and forth between Miletus and Ephesus as each was drained by recruits.
 
 `momentum` and `doctrine` are still computed and still never leave their defaults; the
-rule does not use them. Guarded by the twelve `ai-*` scenarios. Tuning: the four `AI_*`
+rule does not use them. Guarded by the sixteen `ai-*` scenarios. Tuning: the four `AI_*`
 constants at the anchor. Original entry:
 
 **CONFIRMED 2026-12-26 (phase 2, save axis).** `ancient-map.html`
