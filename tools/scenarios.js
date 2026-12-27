@@ -258,6 +258,30 @@ function RED(id, survived, hpRem) { return { id: id, survived: survived, kills: 
 
 /* The red three-soldier medallion the map draws for an enemy army. */
 var ENEMY_ICON = '[].find.call(document.querySelectorAll(".leaflet-marker-icon"), function(e){ return e.innerHTML.indexOf("#c84c4c") >= 0 && e.innerHTML.indexOf("ellipse") >= 0; })';
+/* AUDIT 2.17: the fall-back rule. The player is Persia, the AI is Greece (capital
+   Athens). One AI unit of hoplites is worth 3,000 strength and one of saparabara 1,500,
+   so against 10 hoplites 60 saparabara are exactly 3 to 1 and 40 exactly 2 to 1. One year tick runs the decision once. Deep in
+   debt, the AI cannot recruit and blur the sums. */
+var AT = { Miletus: [37.52, 27.28], Sardis: [38.49, 28.04], Athens: [38, 23.73], Corinth: [37.94, 22.93], Susa: [32.19, 48.26] };
+function GREEKS(city, n, extra) {
+  var a = { cityName: city, lat: AT[city][0], lon: AT[city][1], faction: 'G', role: 'garrison', troops: { hoplite: n }, xp: {},
+            movePath: null, moveSegIdx: 0, moveFrac: 0, moveAction: null, moveDestName: null };
+  Object.keys(extra || {}).forEach(function (k) { a[k] = extra[k]; });
+  return a;
+}
+function PERSIANS(city, n) { return { cityName: city, lat: AT[city][0], lon: AT[city][1], uid: 5, troops: { saparabara: n }, xp: {} }; }
+function FALLBACK(id, title, ai, player, checks, extra) {
+  var s = { playerSide: 'persia', difficulty: 'normal', mapYear: 490, treasury: 5000000, taxRate: 8, orbitAngle: 269.6,
+            aiTreasury: -90000000, aiArms: 0, aiState: NO_RECRUIT, enemyArmies: ai, armies: player };
+  Object.keys(extra || {}).forEach(function (k) { s[k] = extra[k]; });
+  return { id: id, title: title, covers: ['AUDIT §2.17'], session: s, local: { seenMapBriefing: true, showCoachMarks: false },
+    url: 'ancient-map.html', waitFor: 'typeof window.onYearAdvance === "function"',
+    setup: 'Math.random = function(){ return 0.9; }; window.onYearAdvance(); if (window.isTimeRunning && window.isTimeRunning()) window.toggleTime();' +
+      'window.__e = JSON.parse(sessionStorage.getItem("enemyArmies")); window.__m = window.__e.filter(function(a){ return a.tag === "me"; })[0] || window.__e[0];',
+    checks: checks };
+}
+var FELL = 'window.__m.fallFrom ? "falls back to " + window.__m.moveDestName : "stays"';
+
 function DEFENDER_RETURN(id, title, result, extra, checks) {
   extra.armies = [{ cityName: 'Thebes', lat: THEBES.lat, lon: THEBES.lon, troops: { saparabara: 9 }, xp: { saparabara: XP(9, 300, 300) }, uid: 1 }];
   extra.attackingCity = 'Thebes'; extra.attackingArmyIdx = 0; extra.lastBattleResult = result;
@@ -1123,6 +1147,7 @@ var SCENARIOS = [
       battleFormationReport: { blue: {}, red: { hoplite: [RED('h5_0', false, 0), RED('h5_1', false, 0), RED('h5_2', false, 0), RED('h5_3', true, 150), RED('h5_4', true, 600), RED(null, false, 0), RED(null, true, 600)] } } },
     [ { name: 'two of five are left',               expr: EA + '[0].troops.hoplite', expect: 2 },
       { name: 'the wounded one stays wounded',      expr: EA + '[0].xp.hoplite[0].hpRem', expect: 150 },
+      { name: 'its defeat is remembered',           expr: 'typeof ' + EA + '[0].beatenAt', expect: 'number' },
       { name: 'it earned experience',               expr: EA + '[0].xp.hoplite[0].xp', expect: 2 },
       { name: 'it is on the march away',            expr: '!!' + EA + '[0].movePath || ' + EA + '[0].cityName !== "Thebes"', expect: true },
       { name: 'an army elsewhere is untouched',     expr: EA + '[1].troops.hoplite', expect: 4 },
@@ -1270,7 +1295,48 @@ var SCENARIOS = [
       { name: 'clicking Burn runs nothing extra', expr: 'typeof window.__PWNED', expect: 'undefined' },
       { name: 'an ordinary id is unchanged',      expr: 'window.__act[1]', expect: "window.templeBurnAction('t7')" },
       { name: 'Burn still burns that temple',     expr: 'document.querySelectorAll(".tm-burn").length', expect: 1 }
-    ] }
+    ] },
+
+  /* ---- §2.17: AI armies judge the balance of power around them ---- */
+  FALLBACK('ai-fallback-3-to-1', 'Outnumbered 3 to 1, an AI army falls back one city toward its capital',
+    [GREEKS('Miletus', 10)], [PERSIANS('Sardis', 60)],
+    [ { name: 'it falls back toward Athens', expr: FELL, expect: 'falls back to Marathon' },
+      { name: 'it has no attack order',      expr: 'window.__m.strikeTarget || null', expect: null } ]),
+  FALLBACK('ai-fallback-under-3-to-1', 'Just under 3 to 1, it stays',
+    [GREEKS('Miletus', 10)], [PERSIANS('Sardis', 59)], [ { name: 'it stays', expr: FELL, expect: 'stays' } ]),
+  FALLBACK('ai-fallback-beaten-2-to-1', 'Beaten half a year ago, it falls back beyond 2 to 1',
+    [GREEKS('Miletus', 10, { beatenAt: 8.5 })], [PERSIANS('Sardis', 41)], [ { name: 'it falls back', expr: FELL, expect: 'falls back to Marathon' } ]),
+  FALLBACK('ai-fallback-beaten-exactly-2-to-1', 'Beaten recently, but at exactly 2 to 1, it stays',
+    [GREEKS('Miletus', 10, { beatenAt: 8.5 })], [PERSIANS('Sardis', 40)], [ { name: 'it stays', expr: FELL, expect: 'stays' } ]),
+  FALLBACK('ai-fallback-beaten-long-ago', 'A defeat more than a year old no longer counts',
+    [GREEKS('Miletus', 10, { beatenAt: 7.5 })], [PERSIANS('Sardis', 41)], [ { name: 'it stays', expr: FELL, expect: 'stays' } ]),
+  FALLBACK('ai-fallback-friends-count', 'A friendly army nearby evens the odds',
+    [GREEKS('Miletus', 10, { tag: 'me' }), GREEKS('Miletus', 10, { lat: 37.95, lon: 27.37, cityName: 'Ephesus' })], [PERSIANS('Sardis', 60)],
+    [ { name: 'it stays', expr: FELL, expect: 'stays' } ]),
+  FALLBACK('ai-fallback-out-of-range', 'A huge army more than four cities away is ignored',
+    [GREEKS('Miletus', 10)], [PERSIANS('Susa', 900)], [ { name: 'it stays', expr: FELL, expect: 'stays' } ]),
+  FALLBACK('ai-fallback-capital-holds', 'An army in the capital never falls back, and will not attack hopeless odds',
+    [GREEKS('Athens', 10)], [PERSIANS('Corinth', 900)],
+    [ { name: 'it stays',           expr: FELL, expect: 'stays' },
+      { name: 'it is still there',  expr: 'window.__m.lat === 38 && !window.__m.movePath', expect: true },
+      { name: 'it does not attack', expr: 'window.__m.hunt || null', expect: null } ], { capturedCities: ['Corinth'] }),
+  FALLBACK('ai-hunts-near-capital', 'A player army it can take on near the capital is attacked',
+    [GREEKS('Athens', 50)], [PERSIANS('Corinth', 20)],
+    [ { name: 'it marches on Corinth', expr: 'window.__m.moveDestName', expect: 'Corinth' },
+      { name: 'it will attack there',  expr: 'window.__m.strikeTarget', expect: '37.94,22.93' } ], { capturedCities: ['Corinth'] }),
+  FALLBACK('ai-fallback-waits', 'Having fallen back, it waits while the danger it left is still there',
+    [GREEKS('Athens', 10, { fallFrom: '37.52,27.28' })], [PERSIANS('Sardis', 60)],
+    [ { name: 'it still waits', expr: 'window.__m.fallFrom || null', expect: '37.52,27.28' },
+      { name: 'it has no orders', expr: '!!(window.__m.movePath || window.__m.strikeTarget)', expect: false } ]),
+  FALLBACK('ai-fallback-returns', 'Once the danger is gone, it returns to normal orders',
+    [GREEKS('Athens', 10, { fallFrom: '37.52,27.28' })], [PERSIANS('Sardis', 59)],
+    [ { name: 'it no longer waits', expr: 'window.__m.fallFrom || null', expect: null } ]),
+  FALLBACK('ai-fallback-reinforced', 'New recruits march to the army that is falling back',
+    [GREEKS('Athens', 10, { fallFrom: '37.52,27.28', tag: 'me' })], [PERSIANS('Sardis', 900)],
+    [ { name: 'new armies are on their way to join it',
+        expr: 'window.__e.filter(function(a){ return a.tag !== "me" && a.joining && a.moveDestName === "Athens"; }).length > 0', expect: true },
+      { name: 'the army itself was reinforced where it stands', expr: 'window.__m.troops.hoplite > 10 || Object.keys(window.__m.troops).length > 1', expect: true } ],
+    { aiTreasury: 9000000, aiArms: 900000, aiState: { momentum: 0, doctrine: 'consolidating', strikeArmyIdx: -1, raidArmyIdx: -1, lastChokeKeys: [], recruitCooldown: {} } })
 ];
 
 

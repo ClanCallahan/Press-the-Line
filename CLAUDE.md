@@ -114,14 +114,14 @@ Roughly in file order:
   point scan (iterative Tarjan), replenishment, retreat, uprising suppression.
   All of it runs on the year tick.
 
-  **`aiState.doctrine` is a constant — measured 2026-12-26.** `aiUpdateMomentum`
-  reads `lastBattleResult`, which the map's own init consumed and removed long
-  before the year tick runs, so `aiState.momentum` never leaves 0 and the
-  doctrine is pinned to `'consolidating'` after the first tick. Its only two
-  consumers both test `!== 'defensive'`, so **the AI can never enter a defensive
-  posture** and never stops ordering strike and raid armies. Do not reason about
-  offensive/defensive AI behaviour as if it switches; `AUDIT.md` §2.17 has the
-  trace and three fix options.
+  **An outmatched AI army falls back** (owner rule, 2026-12-27, `AUDIT.md` §2.17).
+  `aiBalancePass` runs with every AI re-order: field armies within a 4-city chain are
+  compared by strength, 3 to 1 sends an army back one city at a time toward its capital
+  (2 to 1 if beaten within a year), and `fallFrom` makes it wait until the place it left
+  is safe. Clearing `fallFrom` early makes armies bounce. The capital is always held,
+  and player armies within a year's march of it are attacked. The older
+  `aiState.momentum` / `doctrine` score never leaves its default; do not reason about AI
+  behaviour from it.
 - **The Gods** (~l.10869–12010) — per-temple tech trees, general-ability
   registry, effect metadata, temple placement/build/convert/burn, AI temple
   building. `getTechEffects(side)` collapses this into the flat effects object

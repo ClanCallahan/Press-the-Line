@@ -8843,6 +8843,21 @@ function troopIconSVG(sub, px) {
       var budB = Math.min(Math.floor(popB * AI_MAX_RECRUIT_FRAC), popB - AI_POP_FLOOR);
       return budB - budA;
     });
+    // Falling-back armies are reinforced first: cities nearest to one go to the front.
+    var _needy = aiFallingBack();
+    if (_needy.length) {
+      var _near = {};
+      _needy.forEach(function(a) {
+        var costs = aiRoadCosts(nearestAdjKey(a.lat, a.lon));
+        enemyCities.forEach(function(n) {
+          var c = costs[CITY_COORDS[n]];
+          if (c !== undefined && !(_near[n] <= c)) _near[n] = c;
+        });
+      });
+      enemyCities.sort(function(a, b) {
+        return (_near[a] === undefined ? Infinity : _near[a]) - (_near[b] === undefined ? Infinity : _near[b]) || 0;
+      });
+    }
 
     // Apply cooldowns separately from recruitment so they decrement exactly once
     // per year tick even when both passes run.
@@ -8915,7 +8930,9 @@ function troopIconSVG(sub, px) {
       };
 
       var armyKey  = nearestAdjKey(cityLat, cityLon);
-      var frontKey = armyKey ? findFrontKey(armyKey) : null;
+      var help     = armyKey ? aiNearestFallingBack(armyKey) : null;     // join it, or head for the front
+      var frontKey = help ? help.key : (armyKey ? findFrontKey(armyKey) : null);
+      if (help) army.joining = true;
       if (frontKey && frontKey !== armyKey) {
         var ePath = findEnemyPathKeys(armyKey, frontKey);
         if (ePath && ePath.length >= 2) {
@@ -8923,7 +8940,7 @@ function troopIconSVG(sub, px) {
           army.moveSegIdx  = 0;
           army.moveFrac    = 0;
           army.moveAction  = 'move';
-          army.moveDestName = 'front';
+          army.moveDestName = help ? ((cityRegByKey(help.key) || {}).name || 'front') : 'front';
         }
       }
 
@@ -8993,6 +9010,8 @@ function troopIconSVG(sub, px) {
     for (var i = 0; i < enemyArmies.length; i++) {
       if (enemyArmies[i] && enemyArmies[i].faction === ENEMY_FACTION) hosts.push(enemyArmies[i]);
     }
+    var needy = hosts.filter(function(a) { return a.fallFrom; });
+    if (needy.length) hosts = needy;   // falling-back armies first
     if (!hosts.length) return;   // nowhere to place them this year — they expire
 
     var aiTreasury = parseInt(sessionStorage.getItem('aiTreasury') || '0', 10);
@@ -9079,6 +9098,9 @@ function troopIconSVG(sub, px) {
               b.troops[sub] = (b.troops[sub] || 0) + (a.troops[sub] || 0);
               b.xp[sub]     = (b.xp[sub] || []).concat(a.xp[sub] || []);
             });
+            b.fallFrom = b.fallFrom || a.fallFrom || null;
+            if (a.beatenAt != null && !(b.beatenAt > a.beatenAt)) b.beatenAt = a.beatenAt;
+            if (b.fallFrom) b.joining = false;
             enemyArmies.splice(i, 1);
             if (aiState.strikeArmyIdx > i) aiState.strikeArmyIdx--;
             if (aiState.raidArmyIdx   > i) aiState.raidArmyIdx--;
@@ -9091,6 +9113,187 @@ function troopIconSVG(sub, px) {
   }
 
   // ── Strike army ───────────────────────────────────────────────────────────
+  // ── Falling back and defending the capital ──────────────────────────────────
+  // Owner rule, 2026-12-27 (AUDIT.md 2.17). An AI army compares the player's field
+  // armies with its own side's within a chain of AI_CHAIN_CITIES cities in every
+  // direction. City garrisons count for neither side. At AI_FALLBACK_RATIO to 1, or
+  // worse than AI_BEATEN_RATIO to 1 if it lost a battle in the last year, it falls back
+  // one friendly city at a time along the road to its capital, until the ratio is no
+  // longer broken. Armies in the capital never fall back.
+  //
+  // Fields on an enemyArmies[] entry: fallFrom (node it fell back from; set while it is
+  // falling back), beatenAt (aiNow() of its last defeat), hunt (node of the player army
+  // it is marching on), joining (a reinforcement on its way to a falling-back army).
+  var AI_CHAIN_CITIES   = 4;
+  var AI_FALLBACK_RATIO = 3;
+  var AI_BEATEN_RATIO   = 2;
+  var AI_HUNT_MARGIN    = 2;   // send this much strength per player strength near the capital
+
+  // Campaign time in years, counting up. The year turns as the angle enters its window.
+  function aiNow() {
+    var year = parseInt(sessionStorage.getItem('mapYear') || '499', 10);
+    var ang  = parseFloat(sessionStorage.getItem('orbitAngle') || '0');
+    return (499 - year) + ((ang - 269.4 + 360) % 360) / 360;
+  }
+  function aiMarkBeaten(a) { if (a) a.beatenAt = aiNow(); }
+  function aiFallbackBroken(a, foe, ally) {
+    var ratio = foe / Math.max(1, ally);
+    var beaten = a.beatenAt != null && aiNow() - a.beatenAt <= 1;
+    return ratio >= AI_FALLBACK_RATIO || (beaten && ratio > AI_BEATEN_RATIO);
+  }
+  // Nodes within `max` cities of startKey: {node: cities passed}. A road junction past
+  // the last city is outside, hence the half step.
+  function aiCityChain(startKey, isCity, max) {
+    var seen = {}, queue = [startKey];
+    seen[startKey] = 0;
+    while (queue.length) {
+      var cur = queue.shift();
+      (adjacency[cur] || []).forEach(function(nk) {
+        var c = Math.floor(seen[cur]) + (isCity[nk] ? 1 : 0.5);
+        if (c > max || (seen[nk] !== undefined && seen[nk] <= c)) return;
+        seen[nk] = c;
+        queue.push(nk);
+      });
+    }
+    return seen;
+  }
+  // Road travel cost from startKey to every node, in the units of dijkstraPath.
+  function aiRoadCosts(startKey) {
+    var dist = {}, pq = [[0, startKey]];
+    dist[startKey] = 0;
+    while (pq.length) {
+      pq.sort(function(a, b){ return a[0] - b[0]; });
+      var item = pq.shift(), cur = item[1];
+      if (item[0] > dist[cur] + 1e-9) continue;
+      var cp = cur.split(',');
+      (adjacency[cur] || []).forEach(function(nk) {
+        var np = nk.split(',');
+        var d = Math.hypot(cp[0] - np[0], cp[1] - np[1]);
+        if (royalRoadKeySet[cur] && royalRoadKeySet[nk]) d /= 1.5;
+        if (dist[nk] === undefined || dist[cur] + d < dist[nk]) { dist[nk] = dist[cur] + d; pq.push([dist[nk], nk]); }
+      });
+    }
+    return dist;
+  }
+  function aiAtKey(a, key) {
+    var p = key.split(',');
+    return Math.abs(a.lat - p[0]) < 0.05 && Math.abs(a.lon - p[1]) < 0.05;
+  }
+  function aiHalt(a) {
+    a.strikeTarget = null; a.uprisingTarget = null; a.hunt = null;
+    a.movePath = null; a.moveSegIdx = 0; a.moveFrac = 0; a.moveAction = null; a.moveDestName = null;
+  }
+  // March along node keys from wherever the army stands, never jumping to the first node.
+  function aiMarch(a, pathKeys, destName) {
+    var wp = keysToWaypoints(pathKeys || []);
+    if (!wp.length) return false;
+    if (Math.abs(wp[0][0] - a.lat) > 0.005 || Math.abs(wp[0][1] - a.lon) > 0.005) wp = [[a.lat, a.lon]].concat(wp);
+    if (wp.length < 2) return false;
+    a.movePath = wp; a.moveSegIdx = 0; a.moveFrac = 0; a.moveAction = 'move'; a.moveDestName = destName || 'front';
+    return true;
+  }
+  function aiFallingBack() { return enemyArmies.filter(function(a) { return a && a.fallFrom && troopsTotal(a.troops) > 0; }); }
+  // Nearest falling-back army a force at fromKey can reach through friendly land.
+  function aiNearestFallingBack(fromKey) {
+    var costs = null, best = null, bestCost = Infinity;
+    aiFallingBack().forEach(function(a) {
+      costs = costs || aiRoadCosts(fromKey);
+      var end = (a.movePath && a.movePath.length) ? a.movePath[a.movePath.length - 1] : [a.lat, a.lon];
+      var key = nearestAdjKey(end[0], end[1]);
+      if (!(costs[key] < bestCost)) return;
+      var path = findEnemyPathKeys(fromKey, key);
+      if (path) { best = { army: a, key: key, path: path }; bestCost = costs[key]; }
+    });
+    return best;
+  }
+
+  // Runs with every AI re-order: who falls back, who returns, who goes after player
+  // armies near the capital, and where stray reinforcements go.
+  function aiBalancePass(aiState) {
+    var isCity = {}, nameAt = {}, aiSide = aiNativeSide(), chains = {};
+    cityMarkerRegistry.forEach(function(reg) { var k = reg.lat + ',' + reg.lon; isCity[k] = true; nameAt[k] = reg.name; });
+    function info(a, side) { return { a: a, key: nearestAdjKey(a.lat, a.lon), str: _forcePopStrength(a.troops, a.xp, side) }; }
+    function live(a) { return a && troopsTotal(a.troops) > 0; }
+    var foes = armies.filter(live).map(function(a) { return info(a, playerSide); });
+    var own  = enemyArmies.filter(live).map(function(a) { return info(a, aiSide); });
+    // Is `me` outmatched at node `key`, counting itself as being there?
+    function broken(me, key) {
+      var chain = chains[key] = chains[key] || aiCityChain(key, isCity, AI_CHAIN_CITIES), foe = 0, ally = me.str;
+      foes.forEach(function(f) { if (chain[f.key] !== undefined) foe += f.str; });
+      own.forEach(function(o) { if (o !== me && chain[o.key] !== undefined) ally += o.str; });
+      return aiFallbackBroken(me.a, foe, ally);
+    }
+
+    own.forEach(function(me) {
+      var a = me.a;
+      // The capital is held: an army there never falls back. One that fell back to it
+      // still waits for the danger it left to pass, or it would march straight back out.
+      var here = !aiAtKey(a, ENEMY_CAPITOL_KEY) && broken(me, me.key);
+      if (!here) {
+        // Stepping back takes the danger out of range, so also ask about the place it
+        // left; otherwise it would walk straight back into the same army.
+        if (a.fallFrom && !broken(me, a.fallFrom)) a.fallFrom = null;
+        if (!a.fallFrom) return;
+        if (a.strikeTarget || a.hunt) aiHalt(a);
+        return;
+      }
+      if (!a.fallFrom || a.strikeTarget || a.hunt) {
+        if (!a.fallFrom) a.fallFrom = me.key;
+        aiHalt(a);
+        a.joining = false;
+        a.role = 'garrison';
+      }
+      if (a.movePath) return;                                             // already on its way
+      var path = findEnemyPathKeys(me.key, ENEMY_CAPITOL_KEY), stop = -1;
+      for (var i = 0; path && i < path.length && stop < 0; i++) {
+        if (isCity[path[i]] && factionLookup[path[i]] === ENEMY_FACTION && !aiAtKey(a, path[i])) stop = i;
+      }
+      if (stop >= 0) { aiMarch(a, path.slice(0, stop + 1), nameAt[path[stop]]); return; }
+      // Cut off from the capital: make for the nearest city still held, and stand there.
+      var reg = nearestRoadCity(a.lat, a.lon, ENEMY_FACTION, null);
+      if (reg && !aiAtKey(a, reg.lat + ',' + reg.lon)) aiMarch(a, findEnemyPathKeys(me.key, reg.lat + ',' + reg.lon), reg.name);
+    });
+    [ 'strikeArmyIdx', 'raidArmyIdx' ].forEach(function(f) {
+      var s = enemyArmies[aiState[f]];
+      if (s && s.fallFrom) aiState[f] = -1;
+    });
+
+    // Player armies within a year's march of the AI capital, at their own speed.
+    var costs = aiRoadCosts(ENEMY_CAPITOL_KEY), yearReach = ARMY_BASE_SPEED * FULL_ORBIT_FRAMES, taken = [];
+    var raid = enemyArmies[aiState.raidArmyIdx];
+    foes.filter(function(f) { return costs[f.key] <= yearReach * getArmySpeedMult(f.a, playerSide); })
+      .sort(function(x, y) { return costs[x.key] - costs[y.key]; })
+      .forEach(function(f) {
+        var from = aiRoadCosts(f.key), force = [], sum = 0;
+        own.filter(function(o) {
+          return taken.indexOf(o) < 0 && o.a !== raid && !o.a.fallFrom && !o.a.uprisingTarget && !o.a.joining && from[o.key] !== undefined;
+        }).sort(function(x, y) { return from[x.key] - from[y.key]; }).forEach(function(o) {
+          if (sum >= AI_HUNT_MARGIN * f.str) return;
+          var path = findEnemyPathToPlayerCity(o.key, f.key);
+          if (path) { force.push({ o: o, path: path }); sum += o.str; }
+        });
+        if (f.str / Math.max(1, sum) >= AI_FALLBACK_RATIO) return;        // too strong to take on yet
+        force.forEach(function(h) {
+          var a = h.o.a;
+          taken.push(h.o);
+          if (a.hunt === f.key && a.movePath) return;                     // already marching on it
+          var held = factionLookup[f.key] === PLAYER_FACTION_AI;
+          if (!aiMarch(a, h.path, nameAt[f.key] || 'the field')) { if (!aiAtKey(a, f.key)) return; a.movePath = null; a.moveAction = null; }
+          a.hunt = f.key;
+          a.strikeTarget = held ? f.key : null;                           // on the road, contact starts the battle
+        });
+      });
+    own.forEach(function(o) { if (o.a.hunt && taken.indexOf(o) < 0) aiHalt(o.a); });
+
+    // Reinforcements that arrived to find the army gone follow it, or stand down.
+    own.forEach(function(o) {
+      if (!o.a.joining || o.a.movePath) return;
+      var to = aiNearestFallingBack(o.key);
+      if (!to) { o.a.joining = false; return; }
+      if (!aiAtKey(o.a, to.key)) aiMarch(o.a, to.path, nameAt[to.key]);
+    });
+  }
+
   function aiDesignateStrikeArmy(aiState) {
     // Validate existing
     if (aiState.strikeArmyIdx >= 0 && aiState.strikeArmyIdx < enemyArmies.length) {
@@ -9102,7 +9305,7 @@ function troopIconSVG(sub, px) {
     // Find largest above threshold
     var best = -1, bestTotal = AI_STRIKE_THRESHOLD - 1;
     enemyArmies.forEach(function(a, idx) {
-      if (idx === aiState.raidArmyIdx) return;
+      if (idx === aiState.raidArmyIdx || a.fallFrom || a.joining) return;
       var t = troopsTotal(a.troops);
       if (t > bestTotal) { bestTotal = t; best = idx; }
     });
@@ -9152,6 +9355,7 @@ function troopIconSVG(sub, px) {
     var idx = aiState.strikeArmyIdx;
     if (idx < 0 || !enemyArmies[idx]) return;
     var a = enemyArmies[idx];
+    if (a.hunt) return;                                             // after a player army near the capital
     if (a.movePath && a.moveSegIdx < (a.movePath.length-1)) return; // already marching
     var armyKey = nearestAdjKey(a.lat, a.lon);
     if (!armyKey) return;
@@ -9277,7 +9481,7 @@ function troopIconSVG(sub, px) {
     if (raidIdx < 0 || !enemyArmies[raidIdx]) {
       var best = -1, bestTotal = Infinity;
       enemyArmies.forEach(function(a, idx) {
-        if (idx === aiState.strikeArmyIdx) return;
+        if (idx === aiState.strikeArmyIdx || a.fallFrom || a.joining || a.hunt) return;
         var t = troopsTotal(a.troops);
         if (t > 0 && t < bestTotal) { bestTotal = t; best = idx; }
       });
@@ -10107,7 +10311,10 @@ function troopIconSVG(sub, px) {
     var aiArms     = parseInt(sessionStorage.getItem('aiArms')     || '20000', 10);
     var aiSide     = aiNativeSide();
     var changed = false;
-    enemyArmies.forEach(function(a) {
+    // Falling-back armies are healed first, while there are still arms and gold.
+    enemyArmies.slice().sort(function(x, y) {
+      return ((y && y.fallFrom) ? 1 : 0) - ((x && x.fallFrom) ? 1 : 0);
+    }).forEach(function(a) {
       if (!a || !a.cityName || !a.troops || !a.xp) return;
 
       var repPop = 0, repArms = 0, repGold = 0;
@@ -10204,6 +10411,7 @@ function troopIconSVG(sub, px) {
   // Called frequently so idle armies get new orders without waiting for a year.
   function aiLightReorder() {
     var aiState = loadAiState();
+    aiBalancePass(aiState);
     // Only issue orders if doctrine allows aggression
     aiDesignateStrikeArmy(aiState);
     if (aiState.doctrine !== 'defensive') {
@@ -10588,6 +10796,7 @@ function troopIconSVG(sub, px) {
       if (typeof aiDecideOnTemplesInCity === 'function') aiDecideOnTemplesInCity(name);
     } else {
       applyArmyLossFraction(a, 0.6);
+      aiMarkBeaten(a);
       a.strikeTarget = null; a.uprisingTarget = null;
       if (a.role === 'suppress') a.role = 'garrison';
     }
@@ -10611,6 +10820,7 @@ function troopIconSVG(sub, px) {
     aiRaiseArmies(aiState);
     aiHireMercenaries(aiState);   // fold affordable mercs into AI armies (before temple gifts)
     aiConsolidate(aiState);
+    aiBalancePass(aiState);
     aiDesignateStrikeArmy(aiState);
     var subgraph     = buildPlayerSubgraph();
     var aps          = findArticulationPoints(subgraph);
@@ -10731,6 +10941,7 @@ function troopIconSVG(sub, px) {
           applyFormationReport(armies[_defPlayerArmyIdx], _formReport.blue);
           sessionStorage.setItem('armies', JSON.stringify(armies));
         }
+        aiMarkBeaten(_defEa);
         var _retreated = retreatEnemyArmy(_defEa);
         if (!_retreated) enemyArmies.splice(_defAttackingEnemyIdx, 1);
         var _ais = loadAiState();
@@ -10935,6 +11146,7 @@ function troopIconSVG(sub, px) {
       });
       if (!_dfFought) continue;
       applyFormationReport(_dfa, _formReport.red);
+      if (_defBattleResult === 'win') aiMarkBeaten(_dfa);
       _dfChanged = true;
       if (troopsTotal(_dfa.troops) === 0) {
         enemyArmies.splice(_dfi, 1);
