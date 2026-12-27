@@ -495,7 +495,10 @@ camera lands back where it was. The save snapshot skips them by the same
 - sessionStorage: `armyTroops` / `armyXp` (player formations), plus for defense
   `enemyTroops` / `enemyXp` / `defenseGarrMelee|Archer|Cavalry` /
   `defensePlayerArmyIdx` / `attackingEnemyArmyIdx`, or for a city attack
-  `aiOverrideTroops` (merged with the garrison default).
+  `aiOverrideTroops` / `aiOverrideXp` (enemy armies stationed there, merged with the
+  garrison default; never staged for a city in revolt). On return the map applies
+  `battleFormationReport.red` to those armies by formation id, won or lost
+  (`AUDIT.md` §2.5).
 - Bookkeeping the map needs on return: `attackingCity`, `attackingArmyIdx`,
   `attackingArmyTargetLat` / `attackingArmyTargetLon`, `conqueredCityPop`.
 - **Always call `saveTechEffectsToSession()` before navigating** — it writes
