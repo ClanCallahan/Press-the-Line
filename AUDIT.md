@@ -1727,7 +1727,9 @@ values** both times. The later literal silently wins and nothing changes. Tidy
 it when touching the table; it is not a defect.
 
 ### 4.6 The title screen's temple pediment never renders
-**CONFIRMED by browser console 2026-12-25.** `index.html`
+**FIXED 2026-12-26 (phase 3, cheap wins).** Was confirmed by browser console
+2026-12-25. Both characters replaced; harness scenario `s4-6-pediment-draws`
+measures the two triangles at 340x80 and 320x68, against 0x0 before the fix. `index.html`
 Anchor: `<polygon points="0,20 170,` (**1 match**)
 
 Both pediment polygons use **U+2212 MINUS SIGN (−)** where SVG requires
@@ -1973,7 +1975,10 @@ O(n) per call on the corpse queue. Use an index cursor instead.
 ---
 
 ### 5.5 `updateHUD` runs two discarded `O(n)` passes every frame
-**CONFIRMED 2026-12-25 (pass 4, promoted from §4.4).** `line-battle.html`
+**FIXED 2026-12-26 (phase 3, cheap wins).** Was confirmed 2026-12-25 (pass 4,
+promoted from §4.4). Both lines deleted. They counted surviving *formations*, not
+soldiers; the bars weigh each unit by its remaining soldiers and are unchanged,
+which `s5-5-strength-bars` now pins. `line-battle.html`
 Anchor: `var bAlive = soldiers.filter(` (**1 match**)
 
 ```js

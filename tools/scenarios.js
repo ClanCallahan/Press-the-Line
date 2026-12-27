@@ -583,6 +583,62 @@ var SCENARIOS = [
       { name: 'nothing can have set the follow flag',
         expr: 'followingGeneral', expect: false }
     ]
+  },
+
+  /* 4.6: an SVG points attribute written with U+2212 minus signs is rejected
+     whole, so the pediment had zero usable points and drew nothing. */
+  {
+    id: 's4-6-pediment-draws',
+    title: 'The title-screen temple pediment has a real triangular area',
+    covers: ['AUDIT §4.6'],
+    session: {},
+    url: 'index.html',
+    waitFor: 'document.readyState === "complete" && document.querySelectorAll("polygon").length > 5',
+    setup:
+      'window.__ped = Array.prototype.slice.call(document.querySelectorAll("polygon"))'
+      + '.filter(function(p){ return /^(0|10),20 170,/.test(p.getAttribute("points")); });'
+      + 'window.__box = window.__ped.map(function(p){ var b = p.getBBox(); return b.width + "x" + b.height; });',
+    checks: [
+      { name: 'both pediment polygons exist', expr: 'window.__ped.length', expect: 2 },
+      { name: 'both parse to full-size triangles',
+        expr: 'window.__box.join(",")', expect: '340x80,320x68' },
+      { name: 'no polygon on the page has an unparseable points list',
+        expr: 'Array.prototype.slice.call(document.querySelectorAll("polygon"))'
+              + '.filter(function(p){ return /[^0-9eE+\\-., \\t\\r\\n]/.test(p.getAttribute("points")); }).length',
+        expect: 0 }
+    ]
+  },
+
+  /* 5.5: updateHUD lost two unused unit counts. What the side bars must keep
+     doing is weigh every unit by the share of its soldiers still alive, so pin
+     that. Setup and checks run in one synchronous turn: no frame sees the stubs. */
+  {
+    id: 's5-5-strength-bars',
+    title: 'The side strength bars fall with soldiers lost, not just with units lost',
+    covers: ['AUDIT §5.5', 'CLAUDE.md §4 (canonical strength metric)'],
+    session: { playerSide: 'greece', armyTroops: { hoplite: 10 } },
+    url: 'line-battle.html?from=map&mapType=small&city=Sardis',
+    waitFor: 'typeof updateHUD === "function" && typeof soldiers === "object" && !!document.getElementById("bar-blue-fill")',
+    setup:
+      'window.__hud = (function(){'
+      + ' var keep = soldiers.slice(), k = [battleStarted, battleOver, blueStartStr, redStartStr];'
+      + ' function u(t, hp, on){ return { team:t, kind:"melee", alive:on !== false, hp:hp, maxHp:600, unitDmg:6 }; }'
+      + ' function read(){ updateHUD(); return document.getElementById("lbl-blue").textContent + "/" + document.getElementById("lbl-red").textContent; }'
+      + ' var out = {};'
+      + ' try { battleStarted = true; battleOver = false; blueStartStr = 12; redStartStr = 12;'
+      + '  soldiers.length = 0; soldiers.push(u("A",600), u("A",600), u("B",600), u("B",600)); out.full = read();'
+      + '  soldiers[0].hp = 300; out.hurt = read();'
+      + '  soldiers[2].alive = false; out.dead = read();'
+      + '  out.height = document.getElementById("bar-blue-fill").style.height;'
+      + ' } finally { soldiers.length = 0; keep.forEach(function(s){ soldiers.push(s); });'
+      + '  battleStarted = k[0]; battleOver = k[1]; blueStartStr = k[2]; redStartStr = k[3]; }'
+      + ' return out; })();',
+    checks: [
+      { name: 'both bars full with nobody lost',          expr: 'window.__hud.full',   expect: '100%/100%' },
+      { name: 'half of one of two units lost costs 25%',  expr: 'window.__hud.hurt',   expect: '75%/100%' },
+      { name: 'one of two units destroyed costs 50%',     expr: 'window.__hud.dead',   expect: '75%/50%' },
+      { name: 'the bar height matches its label',         expr: 'window.__hud.height', expect: '75%' }
+    ]
   }
 ];
 
