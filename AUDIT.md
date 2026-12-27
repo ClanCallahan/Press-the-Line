@@ -281,6 +281,19 @@ latch's reset arm (`else if (!nearTop) crossedTop = false;`) is untouched by the
 fix and was observed resetting inside the 268.9 trace, but the full
 suppress-then-fire-again cycle was not driven end to end.
 
+### 1.5 A unit count in an imported save runs as code on the map
+**CONFIRMED 2026-12-27, reproduced in a browser. OPEN.** `ancient-map.html`
+
+The same class as §1.3, through a different field. `armies[].troops` and
+`enemyArmies[].troops` hold numbers, but nothing checks that on load, and the map
+writes them straight into marker and popup HTML. A save whose count is an `<img onerror>`
+string runs it when the map draws the army. It needs the player to import a doctored
+file. The battle page's copy of the hole was closed under §3.5.
+
+*Fix shape:* force the counts to whole numbers where the two arrays are parsed, the way
+§1.3 cleans `erasedCities` at its parse, rather than escaping every use. Tracked by the
+`known` check in `s1-5-army-count-injection`.
+
 ## 2. S2 — silently wrong
 
 ### 2.1 The AI's strength view diverges from the canonical metric three ways
@@ -772,6 +785,11 @@ consumer above was located by grep and read; the producer side was enumerated
 exhaustively from a table that nothing mutates.
 
 ### 2.15 An erased city shows its full pre-erasure population
+**FIXED 2026-12-27.** Both sites call `getEffectiveCityPop`. Guarded by
+`s2-15-razed-city-population`. Still open: on a page load `city()` picks the marker size
+from the full base population, and only the next refresh uses the current one, for
+enslaved cities as well. Original entry:
+
 **CONFIRMED 2026-12-25.** `ancient-map.html`
 Anchors: `var dispPop = slaved ? Math.round(pop * 0.1) : (pop + (popBonuses[name] || 0));`
 (**1 match**, the city table) and
@@ -1195,6 +1213,11 @@ per-battle global must be reset, which is the more dangerous half: a new global
 added to the other two and missed here survives into the next battle.
 
 ### 3.5 The battle layer has no HTML-escaping helper
+**FIXED 2026-12-27.** `esc()` added (it escapes double quotes too) and used where a unit
+count, unit name or tech name reaches HTML; the other panels write only constants and
+formatted numbers. It was reachable: a unit count from a save ran as code in the troop
+selector. Guarded by `s3-5-battle-text-escaped`. See §1.5 for the map. Original entry:
+
 **CONFIRMED.** `line-battle.html`
 Check: `grep -cE 'function esc\(|escapeHtml' line-battle.html` → **0**
 
@@ -1316,6 +1339,9 @@ from the source:**
 ---
 
 ### 3.10 `ptlImportSave`'s name clamp diverges between the two copies
+**FIXED 2026-12-27.** `index.html` clamps too. Guarded by `s3-10-import-name-clamped`.
+Original entry:
+
 **CONFIRMED.** `ancient-map.html` / `index.html`
 Anchor: `enforce the 20-char save-name limit on imports` (map only)
 
@@ -2550,7 +2576,7 @@ running it:
   panel and the AI's treasury and army size over several year ticks. The owner
   has confirmed the AI gets the player's full arrears-and-desertion model, and
   that **temple building stays where it is in the chain** (§2.12).
-- **Escaping batch** — §3.5 (the battle layer has no escaping helper) and §3.10.
+- **DONE 2026-12-27 — Escaping batch, plus §2.15** — §3.5 (the battle layer has no escaping helper) and §3.10.
 - **DONE 2026-12-27 — Defender losses** — §2.5, §2.6 and §2.16.
 - **DONE 2026-12-27 — Balance batch** — §2.13 (capital garrisons). Touches both files, since
   `MAP_TROOP_COUNTS` is a mirror.

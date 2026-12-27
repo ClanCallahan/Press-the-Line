@@ -974,6 +974,7 @@ S1 status:
    is derived from the restored `orbitAngle` rather than defaulting to
    `false`. Guarded by two harness scenarios — one for the suppression, one
    for the crossing that must **still** fire.
+5. **Open:** a unit count in an imported save runs as code on the map (§1.5).
 
 The AI economy is settled and **fixed 2026-12-26**: the AI runs the player's **full
 arrears-and-desertion model** (§2.2, `aiSalaryArrears`; a negative `aiTreasury` is

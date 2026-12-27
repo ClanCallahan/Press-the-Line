@@ -1970,6 +1970,13 @@ function setDrawHintVisible(v){
   const h=document.getElementById('dl-hint'); if(h) h.style.display = v ? '' : 'none';
 }
 
+// Unit counts, unit names and tech names can come from a loaded save file, so escape
+// them wherever they are written into HTML. Safe inside double-quoted attributes too.
+function esc(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
 // ── Tech effects bridge: read snapshot written by ancient-map ─────────────────
 // techEffects sessionStorage value is {greece:{...}, persia:{...}} from ancient-map.
 // Map to team A (= playerSide) and team B (= enemySide). Default to empty effects.
@@ -2960,9 +2967,9 @@ function isVariantLocked(side, subtype) {
     if (!el) return;
     const parts = [];
     function add(icon, title, val) {
-      parts.push('<span class="tech-badge" title="' + title + '">'
+      parts.push('<span class="tech-badge" title="' + esc(title) + '">'
         + '<span class="tb-icon">' + icon + '</span>'
-        + '<span class="tb-val">' + val + '</span>'
+        + '<span class="tb-val">' + esc(val) + '</span>'
         + '</span>');
     }
     if (fx.damagePct)   add('⚔', 'Damage bonus',           '+' + fx.damagePct + '%');
@@ -10827,7 +10834,7 @@ function renderBattleBreakdown(data) {
       Object.keys(cd.types).forEach(function(ty) {
         var t = cd.types[ty];
         var lab = (UNIT_STATS[ty] && UNIT_STATS[ty].label) || ty;
-        rows += '<tr class="rb-type"><td>'+lab+'</td><td>'+fmt(t.start)+'</td><td>'+fmt(t.killed)+'</td><td>'+fmt(t.lost)+'</td><td>'+fmt(t.rem)+'</td></tr>';
+        rows += '<tr class="rb-type"><td>'+esc(lab)+'</td><td>'+fmt(t.start)+'</td><td>'+fmt(t.killed)+'</td><td>'+fmt(t.lost)+'</td><td>'+fmt(t.rem)+'</td></tr>';
       });
       tot.start += cd.start; tot.killed += cd.killed; tot.lost += cd.lost; tot.rem += cd.rem;
     });
@@ -11528,7 +11535,7 @@ function renderSelector() {
     lbl.className = 'class-label ' + cls + ((drawMode === cls && !drawSubtype) ? ' active' : '')
                   + (dep < CLASS_TOTAL[cls] ? ' swirl-cta' : '');
     lbl.innerHTML = '<span>' + CLASS_LABEL[cls] + '</span>'
-                  + '<span class="cl-total">' + dep + ' / ' + CLASS_TOTAL[cls] + '</span>';
+                  + '<span class="cl-total">' + dep + ' / ' + esc(CLASS_TOTAL[cls]) + '</span>';
     lbl.addEventListener('click', function(){
       setDrawMode((drawMode === cls && !drawSubtype) ? null : cls);  // whole-class mix
     });
@@ -11551,7 +11558,7 @@ function renderSelector() {
                   + '<span class="s-swatch" style="background:' + variantSwatchHex(sub) + ';"></span>'
                   + '<span class="s-icon">' + troopIconSVG(sub, 22) + '</span>'
                   + '<span class="s-name">' + (st.label || sub) + '</span>'
-                  + '<span class="s-cnt">' + dp + ' / ' + n + '</span>';
+                  + '<span class="s-cnt">' + dp + ' / ' + esc(n) + '</span>';
       if (n > 0) b.addEventListener('click', function(){
         if (drawSubtype === sub) { setDrawMode(null); return; }
         setDrawMode(cls);                 // sets class mode, clears subtype, paints, status

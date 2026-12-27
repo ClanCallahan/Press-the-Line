@@ -4206,9 +4206,8 @@ function troopIconSVG(sub, px) {
     var typeLabel = lostToEnemy ? enemyLabel : nativeLabel;
     var cls = lostToEnemy ? (playerIsGreece ? 'pp' : 'pg') : (showAsGreek ? 'pg' : 'pp');
 
-    // Population: enslaved cities lose 90%; all other player cities gain their share
-    var dispPop = slaved ? Math.round(pop * 0.1) : (pop + (popBonuses[name] || 0));
-    dispPop = Math.max(0, dispPop - (cityPopReductions[name] || 0));
+    // Population: enslaved and erased cities keep 10%; other player cities gain their share
+    var dispPop = getEffectiveCityPop(name);
     var popStr = dispPop.toLocaleString();
 
     // Badge — erased gets special treatment; lost-to-enemy gets a loss indicator
@@ -9454,9 +9453,7 @@ function troopIconSVG(sub, px) {
     var typeLabel   = (gk === 1 ? 'Greek City' : 'Persian City');
     var cls         = (showAsGreek ? 'pg' : 'pp');
 
-    var basePop  = CITY_POPS[cityName] || 0;
-    var dispPop  = slaved ? Math.round(basePop * 0.1) : (basePop + (popBonuses[cityName] || 0));
-    dispPop      = Math.max(0, dispPop - (cityPopReductions[cityName] || 0));
+    var dispPop  = getEffectiveCityPop(cityName);
     var popStr   = dispPop.toLocaleString();
 
     // Marker size tracks the city's CURRENT population: re-derive the tier from
