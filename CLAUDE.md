@@ -512,7 +512,7 @@ every `sessionStorage.setItem` in the file)*:
 | Key | Written in | Purpose |
 |---|---|---|
 | `lastBattleResult` | `dismissResults()` | `'win'` \| `'loss'` |
-| `battleCasualties` | `endBattle` | class-level, for the replenish panel |
+| `battleCasualties` | `endBattle` | class-level, for the replenish panel; excludes the city garrison |
 | `battleFormationReport` | `endBattle` | `{blue:{subtype:[{id,survived,kills,hpRem,hpCap,garrison}]}, red:{…}}` |
 | `enemyTroopsKilled` | `endBattle` | drives spoils |
 | `replenishCityOverride` | `endBattle` | which city replenishes |
@@ -990,3 +990,10 @@ garrisons) are **confirmed design choices**, not defects — they balance Persia
 much larger starting empire. `AUDIT.md` §2.11 has the detail. Do not "fix" them.
 The two capitals hold the biggest garrisons in the game (100 melee, 50 ranged, 30
 cavalry, set by the owner on 2026-12-27, §2.13); do not trim them back to `massive`.
+
+**A city garrison is not an army** (owner rule, 2026-12-27). It is a fixed count by
+`mapType`, added fresh to every battle at the city. It never joins an army, never moves
+on the map, never needs replenishing and is never paid; `battleCasualties` leaves it out,
+and only the results breakdown lists it. Do not confuse it with `role: 'garrison'` on an
+`enemyArmies[]` entry, which just means a field army with no strike or raid orders and is
+labelled "Field Army" on the map. Guarded by `s-garrison-not-in-replenish`.

@@ -8431,7 +8431,9 @@ function troopIconSVG(sub, px) {
       if (total === 0) return;
       var dp = enemyArmyDisplayPos[idx];
       var ss = enemySupply[idx];
-      var roleLabel = a.role === 'strike' ? '⚔ Strike Force' : a.role === 'raid' ? '🗡 Raiding Party' : '🏰 Garrison';
+      // role 'garrison' only means "no strike or raid orders". These are field armies;
+      // a city's garrison never leaves it and is never drawn.
+      var roleLabel = a.role === 'strike' ? '⚔ Strike Force' : a.role === 'raid' ? '🗡 Raiding Party' : '🛡 Field Army';
       var lines = [];
       ['melee','archer','cavalry'].forEach(function(cls) {
         var classVariants = Object.keys(troops).filter(function(k){ return (troops[k]||0) > 0 && UNIT_STATS[k] && UNIT_STATS[k].class === cls; });
