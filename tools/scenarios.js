@@ -100,10 +100,11 @@ var ALL_PERSIAN = ['Persepolis','Susa','Babylon','Nineveh','Sardis','Pasargadae'
   'Arakhotoi','Artakoana','Sousia','Margos','Drapsaka','Zariaspa','Nautaka','Marakanda','Kyroupolis',
   'Orkhoe','Elath','Me-Turan','Yasatis',
   'Xanthos','Cyzicus','Pelopia','Rhodes','Troy','Assos'];
+var NO_RECRUIT = { momentum: 0, doctrine: 'consolidating', strikeArmyIdx: -1, raidArmyIdx: -1, lastChokeKeys: [], recruitCooldown: { Miletus: 5 } };
 function OWNERSHIP_SCENARIO(id, title, covers, extra, checks) {
   var session = { playerSide: 'greece', difficulty: 'normal', mapYear: 490, treasury: 100000, taxRate: 8,
                   aiTreasury: 0, aiArms: 0, cityPopReductions: { Miletus: -100000000 },
-                  enemyArmies: [{ cityName: 'Miletus', lat: 37.53, lon: 27.28, faction: 'P', role: 'garrison',
+                  enemyArmies: [{ cityName: 'Miletus', lat: 37.52, lon: 27.28, faction: 'P', role: 'garrison',
                                   troops: { saparabara: 1 }, xp: { saparabara: XP(1, 500, 500) } }] };
   Object.keys(extra).forEach(function (k) { session[k] = extra[k]; });
   return {
@@ -116,9 +117,19 @@ function OWNERSHIP_SCENARIO(id, title, covers, extra, checks) {
       + 'if (window.isTimeRunning && window.isTimeRunning()) window.toggleTime();'
       + 'window.__ow = { gold: +sessionStorage.getItem("aiTreasury"), arms: +sessionStorage.getItem("aiArms"),'
       + '  pop: window.lastYearReport.totalPop,'
+      + '  men: JSON.parse(sessionStorage.getItem("enemyArmies")).reduce(function(m, a){'
+      + '    m[a.cityName] = (m[a.cityName] || 0) + Object.keys(a.troops).reduce(function(n, k){ return n + a.troops[k]; }, 0); return m; }, {}),'
       + '  temples: JSON.parse(sessionStorage.getItem("temples") || "[]").map(function(t){ return t.city; }) };',
     checks: checks
   };
+}
+
+/* AUDIT 2.23. The player is Persia: only Persian-held cities rebel. */
+function REBEL_SCENARIO(id, title, extra, waitFor, checks) {
+  var session = { playerSide: 'persia', difficulty: 'normal', mapYear: 490, treasury: 100000, taxRate: 8 };
+  Object.keys(extra).forEach(function (k) { session[k] = extra[k]; });
+  return { id: id, title: title, covers: ['AUDIT §2.23'], session: session,
+           url: 'ancient-map.html', waitFor: waitFor, checks: checks };
 }
 
 /* See the comment above the first s2-3 scenario for the fixture. */
@@ -731,7 +742,8 @@ var SCENARIOS = [
     title: 'A city lost to the enemy pays no gold, arms or population to its old owner',
     covers: ['AUDIT §1.2'],
     session: { playerSide: 'greece', difficulty: 'normal', mapYear: 490, treasury: 100000, taxRate: 25,
-               lostCities: { Miletus: 491 }, cityPopReductions: { Miletus: -10000000 } },
+               lostCities: { Miletus: 491 }, cityPopReductions: { Miletus: -10000000 },
+               aiState: NO_RECRUIT /* recruits would come off the growth being measured */ },
     url: 'ancient-map.html',
     waitFor: 'typeof map !== "undefined" && typeof window.onYearAdvance === "function"',
     setup: LOST_CITY_SETUP,
@@ -854,7 +866,8 @@ var SCENARIOS = [
   /* ── AUDIT §2.21 / §2.22 — the AI earns from, and builds in, what it owns ── */
   OWNERSHIP_SCENARIO('s2-22-captured-city-pays-ai',
     'A city the AI has taken pays the AI, and the AI may build there', ['AUDIT §2.22'],
-    { capturedCities: ALL_PERSIAN, lostCities: { Miletus: 491 } },
+    /* The cooldown keeps it from recruiting there, which would spend the income. */
+    { capturedCities: ALL_PERSIAN, lostCities: { Miletus: 491 }, aiState: NO_RECRUIT },
     [ { name: 'the AI collects its gold',       expr: 'window.__ow.gold > 20000000', expect: true },
       { name: 'the AI collects its arms',       expr: 'window.__ow.arms > 500000', expect: true },
       { name: 'the player does not count it',   expr: 'window.__ow.pop > 0 && window.__ow.pop < 50000000', expect: true },
@@ -872,7 +885,50 @@ var SCENARIOS = [
     'The AI builds temples only in cities it still holds', ['AUDIT §2.21'],
     { capturedCities: ALL_PERSIAN.filter(function (n) { return n !== 'Troy' && n !== 'Assos'; }), aiTreasury: 50000000 },
     [ { name: 'it did build',                   expr: 'window.__ow.temples.length > 0', expect: true },
-      { name: 'never in a city the player took', expr: 'window.__ow.temples.filter(function(c){ return c !== "Troy" && c !== "Assos"; }).join(",")', expect: '' } ])
+      { name: 'never in a city the player took', expr: 'window.__ow.temples.filter(function(c){ return c !== "Troy" && c !== "Assos"; }).join(",")', expect: '' } ]),
+  OWNERSHIP_SCENARIO('s2-22-ai-recruits-in-captured-city',
+    'The AI raises troops in a city it has captured', ['AUDIT §2.22'],
+    { capturedCities: ALL_PERSIAN, lostCities: { Miletus: 491 }, aiTreasury: 5000000, aiArms: 1000000 },
+    [ { name: 'the one-formation garrison grew', expr: 'window.__ow.men.Miletus > 1', expect: true } ]),
+  /* Memphis (in revolt) and Troy are the AI's only natives left. */
+  OWNERSHIP_SCENARIO('s2-22-ai-never-recruits-in-revolt',
+    'The AI raises no troops in its own city while that city is in revolt', ['AUDIT §2.22'],
+    { capturedCities: ALL_PERSIAN.filter(function (n) { return n !== 'Memphis' && n !== 'Troy'; }),
+      neutralCities: ['Memphis'], neutralCityYear: { Memphis: 491 }, aiTreasury: 5000000, aiArms: 1000000,
+      cityPopReductions: { Memphis: -1000000, Troy: -1000000 } },
+    [ { name: 'it did recruit in the city it holds', expr: 'window.__ow.men.Troy > 0', expect: true },
+      { name: 'nothing was raised in the rebel city', expr: 'window.__ow.men.Memphis || 0', expect: 0 } ]),
+
+  /* ── AUDIT §2.23 — a captured city that rebels can be won back ────────────── */
+  REBEL_SCENARIO('s2-23-retake-rebel-city',
+    'Winning at a captured city that rebelled captures it again',
+    { capturedCities: ['Thebes'], neutralCities: ['Thebes'], neutralCityYear: { Thebes: 491 },
+      lastBattleResult: 'win', attackingCity: 'Thebes', conquestGoldPayout: 5000 }, 'typeof window.onYearAdvance === "function"',
+    [ { name: 'it is no longer in revolt',        expr: 'sessionStorage.getItem("neutralCities")', expect: '[]' },
+      { name: 'it is listed as captured once',    expr: 'sessionStorage.getItem("capturedCities")', expect: '["Thebes"]' },
+      { name: 'the conquest reward is paid',      expr: '+sessionStorage.getItem("treasury")', expect: 105000 } ]),
+  REBEL_SCENARIO('s2-23-retake-after-enemy-took-it',
+    'It can also be won back from the enemy after they took it in revolt',
+    { capturedCities: ['Thebes'], lostCities: { Thebes: 491 },
+      lastBattleResult: 'win', attackingCity: 'Thebes' }, 'typeof window.onYearAdvance === "function"',
+    [ { name: 'the loss is cleared',              expr: 'sessionStorage.getItem("lostCities")', expect: '{}' },
+      { name: 'it is listed as captured once',    expr: 'sessionStorage.getItem("capturedCities")', expect: '["Thebes"]' } ]),
+  REBEL_SCENARIO('s2-23-held-city-not-recaptured',
+    'Control: a win recorded at a city already held changes nothing',
+    { capturedCities: ['Thebes'], lastBattleResult: 'win', attackingCity: 'Thebes', conquestGoldPayout: 5000 },
+    'typeof window.onYearAdvance === "function"',
+    [ { name: 'still listed once',                expr: 'sessionStorage.getItem("capturedCities")', expect: '["Thebes"]' },
+      { name: 'no second reward',                 expr: '+sessionStorage.getItem("treasury")', expect: 100000 } ]),
+  /* A Greek AI army stands on the rebel city; the running clock resolves it. */
+  REBEL_SCENARIO('s2-23-enemy-takes-rebel-city',
+    'When the enemy takes a rebel city, it leaves the player\'s captured list',
+    { capturedCities: ['Thebes'], neutralCities: ['Thebes'], neutralCityYear: { Thebes: 491 }, orbitAngle: 90,
+      enemyArmies: [{ cityName: 'Thebes', lat: 38.32, lon: 23.32, faction: 'G', role: 'suppress', strikeTarget: '38.32,23.32',
+                      troops: { hoplite: 400 }, xp: { hoplite: XP(400, 600, 600) } }] },
+    'typeof window.toggleTime === "function" && (window.__tk || (window.toggleTime(), window.__tk = 1))'
+      + ' && sessionStorage.getItem("neutralCities") === "[]"',
+    [ { name: 'it is off the captured list',      expr: 'sessionStorage.getItem("capturedCities")', expect: '[]' },
+      { name: 'it is recorded as lost',           expr: 'Object.keys(JSON.parse(sessionStorage.getItem("lostCities"))).join()', expect: 'Thebes' } ])
 ];
 
 if (typeof window !== 'undefined') { window.SCENARIOS = SCENARIOS; window.RAW_SESSION_KEYS = RAW_SESSION_KEYS; }

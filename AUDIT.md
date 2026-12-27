@@ -1071,13 +1071,14 @@ drops `capturedCities`, so an AI native the player has taken stays eligible.
 *Fix shape:* filter `capturedCities` instead. Reproduce first.
 
 ### 2.22 A city the AI captures pays nobody
-**FIXED for gold and arms 2026-12-26 (phase 3, city ownership).** Owner decision: a
+**FIXED 2026-12-26 (phase 3, city ownership and rebel cities).** Owner decision: a
 captured city pays the AI, and a neutral city pays neither side. `getAiEconomyStats` reads
 `aiOwnedCities()`. Guarded by `s2-22-captured-city-pays-ai` and
-`s2-22-neutral-city-pays-nobody`. **Still open, owner decision needed:** `aiRaiseArmies`
-keeps its own native-only list, so the AI raises no troops in captured cities, and that
-list has no neutral filter, so it may raise them in cities that are in revolt (read
-only, not measured). Original entry: `ancient-map.html`
+`s2-22-neutral-city-pays-nobody`. Recruiting followed, also an owner decision:
+`aiRaiseArmies` uses the same list, so the AI raises troops in every city it holds and in
+none that is in revolt. Measured before the fix: 979 formations raised in a rebel Memphis
+of 2.7 million people. Guarded by `s2-22-ai-recruits-in-captured-city` and
+`s2-22-ai-never-recruits-in-revolt`. Original entry: `ancient-map.html`
 Anchor: `function getAiEconomyStats()` (**1 match**)
 
 `getAiEconomyStats` and `aiRaiseArmies` walk only the AI's *native* cities, so a
@@ -1085,8 +1086,13 @@ city taken from the player yields the AI no gold, arms or recruits. Before §1.2
 kept paying the player; now it pays no one. Counting it would strengthen the AI.
 
 ### 2.23 A captured city that rebels cannot be retaken
-**CONFIRMED, MEASURED 2026-12-26. New, not fixed.** `ancient-map.html`
-Anchor: `if (battleResult === 'win' && attackedCity && capturedCities.indexOf(attackedCity) < 0)` (**1 match**)
+**FIXED 2026-12-26 (phase 3, rebel cities).** The capture block now asks
+`stillHeldCapture()`, which is false for a city in revolt or lost. There was a second
+route: a Greek AI can take a rebel city, and `resolveAiVsNeutral` left it in
+`capturedCities` as well as `lostCities`, so it could not be won back and was handed back
+to the player on the next load. That path now drops it, like the other two ways to lose a
+city. Guarded by the four `s2-23-*` scenarios. Original entry: `ancient-map.html`
+Anchor: `!stillHeldCapture(attackedCity)` (**1 match**)
 
 `rollUprisings` adds a city to `neutralCities` but leaves it in `capturedCities`. The
 capture block runs only for a city *not* in `capturedCities`, so winning the battle to
@@ -2496,7 +2502,7 @@ running it:
 - **Balance batch** — §2.13 (capital garrisons). Touches both files, since
   `MAP_TROOP_COUNTS` is a mirror.
 - **DONE 2026-12-26 — City ownership** — §2.21 (AI temples), §2.22 (captured-city
-  income). §2.23 was found on the way and is open.
+  income and recruiting), §2.23 (retaking a city that rebelled).
 - **DONE 2026-12-26 — Cheap wins** — §5.5 (delete two lines), §4.6 (two characters).
 
 **Not an audit axis: faction symmetry.** The Persian-side asymmetries (§2.11,
