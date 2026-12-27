@@ -32,8 +32,9 @@
                         advanceAiEconomy, getAiEconomyStats, applyDesertion
      Map-layer checks must therefore assert on OBSERVABLE EFFECTS - the DOM,
      sessionStorage, and the global save engine - not on internal variables.
-     This is the main limit on what the harness can currently cover, and the
-     reason the economy findings (AUDIT §1.2, §2.2, §2.12) have no scenario yet.
+     The year tick is the way round it: window.onYearAdvance() and
+     window.lastYearReport ARE global, so seed an economy, run a year, and
+     assert on what was saved (see the s1-2, s2-2 and s2-3 scenarios).
 
    Scenario fields
    ---------------
@@ -58,7 +59,7 @@
    the easiest way to seed state the game then fails to parse. */
 var RAW_SESSION_KEYS = [
   'playerSide', 'difficulty', 'mapYear', 'treasury', 'advancedArms', 'taxRate',
-  'salaryArrears', 'armyUidSeq', 'formationIdCounter', 'aiTreasury', 'aiArms',
+  'salaryArrears', 'aiSalaryArrears', 'armyUidSeq', 'formationIdCounter', 'aiTreasury', 'aiArms',
   'attackingCity', 'attackingArmyIdx', 'conqueredCityPop',
   'lastBattleResult', 'conquestAction', 'conquestNewName', 'conquestHistory',
   'replenishCityOverride', 'enemyTroopsKilled', 'neutralCityYear',
@@ -70,6 +71,51 @@ function TIP(text) {
   return 'Array.prototype.slice.call(document.querySelectorAll(".leaflet-tooltip"))' +
          '.map(function(t){return t.textContent.trim();}).indexOf(' + JSON.stringify(text) + ') >= 0';
 }
+/* n formation records at hpRem of hpCap; `unpaid` as setUnpaidFlag writes it. */
+function XP(n, hpRem, hpCap, unpaid) {
+  var out = [];
+  for (var i = 0; i < n; i++) out.push({ id: 'h' + n + '_' + i, xp: 0, kills: 0, hpRem: hpRem, hpCap: hpCap, unpaid: !!unpaid });
+  return out;
+}
+
+/* One year with the empire panel open, then the figures the player would see. */
+var LOST_CITY_SETUP =
+  'document.getElementById("empire-panel").style.display = "flex";'
+  + 'window.onYearAdvance(); if (window.isTimeRunning && window.isTimeRunning()) window.toggleTime();'
+  + 'var r = window.lastYearReport;'
+  + 'window.__lc = { pop: r.totalPop, income: r.incomeGold, arms: r.incomeArms, growth: r.popGrowth,'
+  + '  panel: +document.getElementById("emp-total-pop").textContent.replace(/[^0-9]/g, ""),'
+  + '  red: JSON.parse(sessionStorage.getItem("cityPopReductions")) };';
+
+/* See the comment above the first s2-3 scenario for the fixture. */
+function MERC_SCENARIO(id, title, aiArms, mithraTemples, checks) {
+  var empty = {}, temples = [];
+  var greek = ['Athens','Sparta','Corinth','Thebes','Delphi','Olympia','Argos',
+    'Marathon','Thermopylae','Larissa','Miletus','Ephesus',
+    'Smyrna','Halicarnassus','Samos','Lesbos','Chalcis',
+    'Elis','Patrae','Thurmum','Thyreum','Ambracia','Aigai','Apollonia','Therma','Atarneus'];
+  greek.forEach(function (n) { empty[n] = 1000000000; });
+  for (var i = 0; i < mithraTemples; i++)
+    temples.push({ tid: 'h' + i, god: 'mithra', city: ['Susa', 'Babylon'][i], slot: 0, status: 'complete', completeYear: 495, kind: 'build' });
+  return {
+    id: id, title: title, covers: ['AUDIT §2.3'],
+    session: { playerSide: 'persia', difficulty: 'normal', mapYear: 490, treasury: 100000, taxRate: 8,
+               aiTreasury: 50000000, aiArms: aiArms, cityPopReductions: empty, temples: temples,
+               enemyArmies: [{ cityName: 'Athens', lat: 37.98, lon: 23.73, faction: 'G', role: 'garrison',
+                               troops: { hoplite: 10 }, xp: { hoplite: XP(10, 600, 600) } }] },
+    url: 'ancient-map.html',
+    waitFor: 'typeof map !== "undefined" && typeof window.onYearAdvance === "function"',
+    setup:
+      'var _r = Math.random; Math.random = function(){ return 0.999; };'
+      + 'try { window.onYearAdvance(); } finally { Math.random = _r; }'
+      + 'if (window.isTimeRunning && window.isTimeRunning()) window.toggleTime();'
+      + 'window.__mk = JSON.parse(sessionStorage.getItem("aiMercMarket"));'
+      + 'window.__mc = {}; JSON.parse(sessionStorage.getItem("enemyArmies")).forEach(function(a){'
+      + ' Object.keys(a.troops).forEach(function(k){ if (k !== "hoplite") window.__mc[k] = (window.__mc[k] || 0) + a.troops[k]; }); });',
+    checks: checks
+  };
+}
+
 
 var SCENARIOS = [
 
@@ -639,7 +685,137 @@ var SCENARIOS = [
       { name: 'one of two units destroyed costs 50%',     expr: 'window.__hud.dead',   expect: '75%/50%' },
       { name: 'the bar height matches its label',         expr: 'window.__hud.height', expect: '75%' }
     ]
-  }
+  },
+
+  /* ── AUDIT §1.2 — a lost city must stop paying its old owner ────────────────
+     Miletus is given ten million extra people, so whether it is counted is
+     unmistakable in every total. Tax is 25% because the player's population
+     then SHRINKS 3% a year while the AI's (fixed 10% tax) grows: the sign of
+     Miletus's own change says whose rate it grew at. */
+  {
+    id: 's1-2-lost-city-pays-nothing',
+    title: 'A city lost to the enemy pays no gold, arms or population to its old owner',
+    covers: ['AUDIT §1.2'],
+    session: { playerSide: 'greece', difficulty: 'normal', mapYear: 490, treasury: 100000, taxRate: 25,
+               lostCities: { Miletus: 491 }, cityPopReductions: { Miletus: -10000000 } },
+    url: 'ancient-map.html',
+    waitFor: 'typeof map !== "undefined" && typeof window.onYearAdvance === "function"',
+    setup: LOST_CITY_SETUP,
+    checks: [
+      { name: 'population total leaves the lost city out', expr: 'window.__lc.pop > 0 && window.__lc.pop < 10000000', expect: true },
+      { name: 'income is charged on exactly that total',   expr: 'window.__lc.income === Math.floor(window.__lc.pop * 3 * 25 / 100)', expect: true },
+      { name: 'arms production leaves it out',             expr: 'window.__lc.arms < 50000', expect: true },
+      { name: 'the empire panel shows the same total',     expr: 'window.__lc.panel === window.__lc.pop', expect: true },
+      { name: 'a held city shrinks at the 25% tax rate',   expr: 'window.__lc.red.Athens > 0', expect: true },
+      { name: 'the lost city grows at the enemy rate',     expr: 'window.__lc.red.Miletus < -10000000', expect: true },
+      { name: "its growth is not in the player's report",  expr: 'window.__lc.growth < 0 && window.__lc.growth > -100000', expect: true }
+    ]
+  },
+  {
+    id: 's1-2-held-city-still-pays',
+    title: 'Control: the same city still pays while the player holds it',
+    covers: ['AUDIT §1.2 (the filter must not drop held cities)'],
+    session: { playerSide: 'greece', difficulty: 'normal', mapYear: 490, treasury: 100000, taxRate: 25,
+               cityPopReductions: { Miletus: -10000000 } },
+    url: 'ancient-map.html',
+    waitFor: 'typeof map !== "undefined" && typeof window.onYearAdvance === "function"',
+    setup: LOST_CITY_SETUP,
+    checks: [
+      { name: 'population total counts it',     expr: 'window.__lc.pop > 9600000', expect: true },
+      { name: 'income is charged on it',        expr: 'window.__lc.income === Math.floor(window.__lc.pop * 3 * 25 / 100)', expect: true },
+      { name: 'arms production counts it',      expr: 'window.__lc.arms > 48000', expect: true },
+      { name: 'it shrinks at the player rate',  expr: 'window.__lc.red.Miletus > -10000000', expect: true }
+    ]
+  },
+
+  /* ── AUDIT §2.2 — the AI runs the player's arrears model ────────────────────
+     400 hoplites cost a Greek AI 1,000,000 a year against ~600,000 income, so
+     three plain ticks walk the whole model: debt, a year it can still clear,
+     then a debt it cannot. Nothing is re-seeded between ticks 1 and 3. */
+  {
+    id: 's2-2-ai-arrears',
+    title: 'An AI that cannot pay its army falls into debt, gets a grace year, then loses soldiers',
+    covers: ['AUDIT §2.2', 'AUDIT §2.12'],
+    session: { playerSide: 'persia', difficulty: 'normal', mapYear: 490, treasury: 50000000, taxRate: 8,
+               aiTreasury: 0, aiArms: 0,
+               armies: [{ cityName: 'Susa', lat: 32.19, lon: 48.25, uid: 1, troops: { immortals: 4 }, xp: { immortals: XP(4, 450, 500) } }],
+               enemyArmies: [{ cityName: 'Athens', lat: 37.98, lon: 23.73, faction: 'G', role: 'garrison',
+                               troops: { hoplite: 400 }, xp: { hoplite: XP(400, 600, 600) } }] },
+    url: 'ancient-map.html',
+    waitFor: 'typeof map !== "undefined" && typeof window.onYearAdvance === "function"',
+    setup:
+      'window.__ar = [1,2,3,4].map(function(n){'
+      + ' if (n === 4) sessionStorage.setItem("aiTreasury", "50000000");'
+      + ' window.onYearAdvance(); if (window.isTimeRunning && window.isTimeRunning()) window.toggleTime();'
+      + ' var h = []; JSON.parse(sessionStorage.getItem("enemyArmies")).forEach(function(a){ h = h.concat(a.xp.hoplite || []); });'
+      + ' return { gold: +sessionStorage.getItem("aiTreasury"), flag: sessionStorage.getItem("aiSalaryArrears"),'
+      + '  n: h.length, min: Math.min.apply(null, h.map(function(e){ return e.hpRem; })),'
+      + '  max: Math.max.apply(null, h.map(function(e){ return e.hpRem; })),'
+      + '  unpaid: h.filter(function(e){ return e.unpaid; }).length,'
+      + '  saved: ptlCampaignSnapshot().aiSalaryArrears || null }; });'
+      + 'window.__mine = JSON.parse(sessionStorage.getItem("armies"))[0].xp.immortals.map(function(e){ return e.hpRem; }).join(",");',
+    checks: [
+      { name: 'year 1: the shortfall becomes debt',        expr: 'window.__ar[0].gold < 0', expect: true },
+      { name: 'year 1: every formation is flagged unpaid', expr: 'window.__ar[0].unpaid', expect: 400 },
+      { name: 'year 1: the grace flag is set and saved',   expr: 'window.__ar[0].flag + window.__ar[0].saved', expect: '11' },
+      { name: 'year 1: nobody deserts',                    expr: 'window.__ar[0].min', expect: 600 },
+      { name: 'year 2: income clears the old debt, so nobody deserts', expr: 'window.__ar[1].min', expect: 600 },
+      { name: 'year 3: soldiers desert from every formation',
+        expr: 'window.__ar[2].max < 600 && window.__ar[2].min > 0 && window.__ar[2].max - window.__ar[2].min < 0.01', expect: true },
+      { name: 'year 3: the new bill covers only the survivors',
+        expr: 'Math.abs(-window.__ar[2].gold - 1000000 * window.__ar[2].max / 600) < 2', expect: true },
+      { name: 'year 4: with gold again, debt and flags clear',
+        expr: 'window.__ar[3].flag === null && window.__ar[3].unpaid === 0', expect: true },
+      { name: "the player's own army is untouched",        expr: 'window.__mine', expect: '450,450,450,450' }
+    ]
+  },
+  {
+    /* The tiny army at index 0 holds just over one soldier, so any desertion
+       removes it. The strike index must follow the strike army down from 1 to
+       0; left alone it would point at the army tagged "other". */
+    id: 's2-2-desertion-keeps-strike-army',
+    title: "Desertion that wipes out an army leaves the AI's strike orders on the right one",
+    covers: ['AUDIT §2.2'],
+    session: { playerSide: 'persia', difficulty: 'normal', mapYear: 490, treasury: 50000000, taxRate: 8,
+               aiTreasury: -1000000, aiArms: 0, aiSalaryArrears: 1,
+               aiState: { momentum: 0, doctrine: 'consolidating', strikeArmyIdx: 1, raidArmyIdx: -1, lastChokeKeys: [], recruitCooldown: {} },
+               enemyArmies: [
+                 { tag: 'tiny',   cityName: 'Corinth', lat: 37.91, lon: 22.88, faction: 'G', role: 'garrison', troops: { hoplite: 1 },   xp: { hoplite: XP(1, 1.3, 600, true) } },
+                 { tag: 'strike', cityName: 'Athens',  lat: 37.98, lon: 23.73, faction: 'G', role: 'strike',   troops: { hoplite: 200 }, xp: { hoplite: XP(200, 600, 600, true) } },
+                 { tag: 'other',  cityName: 'Sparta',  lat: 37.07, lon: 22.43, faction: 'G', role: 'garrison', troops: { hoplite: 250 }, xp: { hoplite: XP(250, 600, 600, true) } } ] },
+    url: 'ancient-map.html',
+    waitFor: 'typeof map !== "undefined" && typeof window.onYearAdvance === "function"',
+    setup:
+      'window.onYearAdvance(); if (window.isTimeRunning && window.isTimeRunning()) window.toggleTime();'
+      + 'window.__ea = JSON.parse(sessionStorage.getItem("enemyArmies"));'
+      + 'window.__st = JSON.parse(sessionStorage.getItem("aiState"));',
+    checks: [
+      { name: 'the one-soldier army is gone, the others remain',
+        expr: 'window.__ea.map(function(a){ return a.tag; }).join(",")', expect: 'strike,other' },
+      { name: 'the strike index still names the strike army',
+        expr: '(window.__ea[window.__st.strikeArmyIdx] || {}).tag', expect: 'strike' }
+    ]
+  },
+
+  /* ── AUDIT §2.3 — which mercenaries the AI hires ────────────────────────────
+     A Greek AI with 50 million gold, ten hoplites (25,000 salary) and no
+     population, so it can neither recruit nor make arms. Math.random is pinned
+     at 0.999: the market is then 15 of the last unit on the Persian roster -
+     medianCav (worse than native hippeus even before the 30% penalty bites) or,
+     once two Mithra temples stand, scytheChariot (far better). */
+  MERC_SCENARIO('s2-3-mercs-none-while-armed',
+    'With arms in store, the AI buys no mercenary comparable to its own units', 1000000, 0,
+    [ { name: 'the market really did offer 15', expr: 'window.__mk.medianCav', expect: 15 },
+      { name: 'none were hired',                expr: 'JSON.stringify(window.__mc)', expect: '{}' } ]),
+  /* 6 x 4,000 = 24,000 against 25,000 native; a seventh would pass half. */
+  MERC_SCENARIO('s2-3-mercs-half-salary-cap',
+    'Out of arms, the AI fills up with mercenaries to half its salary bill and stops', 0, 0,
+    [ { name: 'exactly six hired',              expr: 'JSON.stringify(window.__mc)', expect: '{"medianCav":6}' },
+      { name: 'the other nine stay on offer',   expr: 'window.__mk.medianCav', expect: 9 } ]),
+  MERC_SCENARIO('s2-3-mercs-best-uncapped',
+    'Mercenaries better than any native are bought with arms in store and past the cap', 1000000, 2,
+    [ { name: 'all fifteen hired',              expr: 'JSON.stringify(window.__mc)', expect: '{"scytheChariot":15}' },
+      { name: 'the market is emptied',          expr: 'JSON.stringify(window.__mk)', expect: '{}' } ])
 ];
 
 if (typeof window !== 'undefined') { window.SCENARIOS = SCENARIOS; window.RAW_SESSION_KEYS = RAW_SESSION_KEYS; }

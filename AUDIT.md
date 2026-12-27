@@ -105,7 +105,12 @@ static server: with the panel copy deliberately reworded, a win still writes
 verdict paths (`normal` win, `normal` loss, `rout-red`, `rout-blue`).
 
 ### 1.2 Lost cities keep paying
-**CONFIRMED (re-verified).** `ancient-map.html`
+**FIXED 2026-12-26 (phase 3, economy).** `getEmpireStats` now excludes
+`lostCitiesOnLoad`, and the growth pass in `onYearAdvance` moves lost cities to
+the enemy's rate and out of the player's reported growth. Guarded by
+`s1-2-lost-city-pays-nothing` and its control `s1-2-held-city-still-pays`.
+*Correction:* the `lost to player` site cited below is not supporting evidence;
+it is a separate defect, §2.21. Original entry, was CONFIRMED: `ancient-map.html`
 Anchor: `function getEmpireStats`
 
 The player's city list is built from natives + `capturedCities` and filtered
@@ -381,7 +386,13 @@ the fallback and not the formula around it, and a mechanism inferred from the
 constructor was wrong because the constructor is never reached.
 
 ### 2.2 An AI salary shortfall is forgiven instead of becoming arrears
-**CONFIRMED, scope corrected twice (2026-12-24, 2026-12-25).** `ancient-map.html`
+**FIXED 2026-12-26 (phase 3, economy).** `advanceAiEconomy(aiState)` runs the
+player's six steps under an `aiSalaryArrears` key, through the player's own
+helpers, which now take an army list and side. Desertion can empty an army, so
+it also reindexes `strikeArmyIdx` / `raidArmyIdx`. Guarded by `s2-2-ai-arrears` and
+`s2-2-desertion-keeps-strike-army`. In a seeded 20-year run with no battles the
+Greek AI is in debt from year 2 and the Persian AI from year 16; both stop
+growing exactly where they did before. Original entry, was CONFIRMED, scope corrected twice (2026-12-24, 2026-12-25).** `ancient-map.html`
 Anchor: `treasury = Math.max(0, treasury + eco.income - eco.salary);` (**1 match**)
 
 > Two earlier drafts of this entry were wrong in the same direction — each
@@ -423,7 +434,18 @@ only.
 instead of closing over `armies`.
 
 ### 2.3 AI mercenary hiring has no budget fraction
-**CONFIRMED, magnitude corrected 2026-12-24.** `ancient-map.html`
+**FIXED 2026-12-26 (phase 3, economy) to a new owner policy, not the 25% budget
+suggested below** (that cap changed nothing in four paired 20-year runs):
+- **Best mercenaries** — even after the 0.7 penalty, better than the AI's best
+  unlocked native of the same class (hp / (1 - armor) x dmg): always bought,
+  strongest first, limited only by gold and stock.
+- **Comparable or worse** — never bought while the AI has arms. When its stockpile
+  cannot equip even its cheapest unlocked native, bought until mercenaries draw
+  50% of the total salary bill. The best ones count toward that share but are
+  never blocked by it.
+
+Guarded by the three `s2-3-mercs-*` scenarios. The measure ignores the Javelin
+Skirmisher's vulnerability debuff. Original entry, was CONFIRMED, magnitude corrected 2026-12-24.** `ancient-map.html`
 Anchor: `function aiHireMercenaries(aiState)`
 
 A `while ((sub = nextPick()) !== null)` loop buys the cheapest affordable
@@ -560,6 +582,8 @@ related hard-coding at §2.10 — revolted cities always defend with Persian uni
 types — follows from the same decision and is equally intended.
 
 ### 2.12 The AI spending priority chain is missing its arrears link
+**CLOSED 2026-12-26:** the arrears link exists now (§2.2) and step 5 follows the
+policy in §2.3. The order is unchanged, as the owner asked. Original entry:
 **CONFIRMED 2026-12-25; scope narrowed by the owner 2026-12-25.** `ancient-map.html`
 Anchor: `function aiYearTick()` (**1 match**)
 
@@ -1031,6 +1055,24 @@ and finds `document.getElementById('btn-follow-gen')` **null** while
 `toggleFollowGeneral` and `getFollowTarget` are both still `function` and
 `followingGeneral` is `false`. Its first check is tagged `known`, so restoring
 the button reports NOW FIXED.
+
+### 2.21 The AI may build temples in cities the player has captured
+**READ ONLY, not measured (2026-12-26). New.** `ancient-map.html`
+Anchor: `function aiOwnedCitiesWithSlot()` (**1 match**)
+
+The list starts from the AI's native cities and drops `lostCitiesOnLoad` under the
+comment "lost to player" — but that array holds cities the *player* lost. Nothing
+drops `capturedCities`, so an AI native the player has taken stays eligible.
+*Fix shape:* filter `capturedCities` instead. Reproduce first.
+
+### 2.22 A city the AI captures pays nobody
+**READ ONLY, owner decision needed (2026-12-26). New.** `ancient-map.html`
+Anchor: `function getAiEconomyStats()` (**1 match**)
+
+`getAiEconomyStats` and `aiRaiseArmies` walk only the AI's *native* cities, so a
+city taken from the player yields the AI no gold, arms or recruits. Before §1.2 it
+kept paying the player; now it pays no one. Counting it would strengthen the AI.
+
 
 ## 3. S3 — fragile
 
@@ -2175,6 +2217,8 @@ map-layer leads that pass 4 flagged as harness-unreachable (the population
 formulas, the replenish engines) were settled by tracing producers and consumers
 instead. **The closure problem in `tools/README.md` is therefore still open**, and
 it still blocks Phase 3's economy batch from being verified automatically.
+**Superseded 2026-12-26:** `window.onYearAdvance()` is global, so the whole year tick
+can be driven and asserted through sessionStorage. The economy batch was.
 
 ### Phase 2 — the axes, in order
 
@@ -2419,7 +2463,7 @@ year-tick entry, §3.20, is untouched — it is correct today and positional.
 Batched by the scenario that verifies them, not by severity, because the check is
 running it:
 
-- **Economy batch** — §1.2 (lost cities keep paying), §2.2 (AI arrears), §2.3
+- **DONE 2026-12-26 — Economy batch** — §1.2 (lost cities keep paying), §2.2 (AI arrears), §2.3
   (uncapped mercenary buying). One scenario: lose a city, then watch the empire
   panel and the AI's treasury and army size over several year ticks. The owner
   has confirmed the AI gets the player's full arrears-and-desertion model, and
@@ -2427,7 +2471,7 @@ running it:
 - **Escaping batch** — §3.5 (the battle layer has no escaping helper) and §3.10.
 - **Balance batch** — §2.13 (capital garrisons). Touches both files, since
   `MAP_TROOP_COUNTS` is a mirror.
-- **Cheap wins** — §5.5 (delete two lines), §4.6 (two characters).
+- **DONE 2026-12-26 — Cheap wins** — §5.5 (delete two lines), §4.6 (two characters).
 
 **Not an audit axis: faction symmetry.** The Persian-side asymmetries (§2.11,
 §2.10) are a confirmed design choice. Do not sweep for them. §2.13 is *not* one

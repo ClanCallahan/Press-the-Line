@@ -398,7 +398,7 @@ keys need no registration anywhere to be reset correctly.
 
 **Persistent campaign state** (survives into a save):
 `playerSide`, `difficulty`, `mapYear`, `treasury`, `advancedArms`, `taxRate`,
-`salaryArrears`, `armies`, `armyUidSeq`, `formationIdCounter`, `enemyArmies`,
+`salaryArrears`, `aiSalaryArrears`, `armies`, `armyUidSeq`, `formationIdCounter`, `enemyArmies`,
 `aiState`, `aiTreasury`, `aiArms`, `aiMercMarket`, `mercMarket`,
 `capturedCities`, `lostCities`, `neutralCities`, `neutralCityYear`,
 `slavedCities`, `erasedCities`, `cityPopReductions`, `levyMusters`,
@@ -864,7 +864,9 @@ properties and can be stubbed to intercept a navigation.
   `_PTL_SAVE_DENY` and the `ptl*` save engine are global. `armies`, `treasury`,
   `erasedCities`, `CITY_COORDS`, `UNIT_STATS`, `cityDisplayName`, `esc`,
   `getEmpireStats`, `aiYearTick`, `advanceAiEconomy`, `getAiEconomyStats` and
-  `applyDesertion` are **not** readable or callable from the console at all.
+  `applyDesertion` are **not** readable or callable from the console at all. The year tick is the
+  exception: `window.onYearAdvance()` and `window.lastYearReport` are global, so the
+  whole economy can be driven and read back through `sessionStorage`.
 
 So a map-layer check has to assert on observable effects - the DOM, 
 `sessionStorage`, and the global save engine - not on internal variables. Note
@@ -930,7 +932,8 @@ hits into `_hits` while cavalry and the general apply damage immediately.
 **Phase 3 has begun out of band:** §1.4 and §3.19 were
 pulled forward and fixed on 2026-12-26 at the owner's direction — §1.4 because
 it is a save-integrity defect live on the published build. The batches in §8
-are otherwise untouched.
+are otherwise untouched, except that the **cheap wins** (§4.6, §5.5) and
+**economy** (§1.2, §2.2, §2.3) batches are done as of 2026-12-26.
 
 `AUDIT.md` groups findings by severity (S1 breaks play → S4 cleanup), marks each
 `CONFIRMED` / `UNVERIFIED` / `HARMLESS` / `FIXED`, and locates every one with a
@@ -963,8 +966,8 @@ S1 status:
 
 1. ~~`lastBattleResult` decided by DOM text~~ — **fixed 2026-12-25** (§1.1).
    Guarded by three harness scenarios; see §9.
-2. **Open:** lost cities keep paying — `getEmpireStats` never filters
-   `lostCitiesOnLoad`.
+2. ~~Lost cities keep paying~~ — **fixed 2026-12-26** (§1.2). Guarded by two
+   harness scenarios.
 3. ~~Script injection through an imported save~~ — **fixed 2026-12-25** (§1.3),
    after being reproduced as a live exploit. `erasedCities` text is stripped of
    `<` and `>` at the map's parse choke point; do not undo that in favour of
@@ -976,11 +979,12 @@ S1 status:
    `false`. Guarded by two harness scenarios — one for the suppression, one
    for the crossing that must **still** fire.
 
-The owner has settled the AI-economy scope: the AI gets the player's **full
-arrears-and-desertion model** (§2.2), and **temple building stays where it is in
-the spending chain** — it is the residual claimant by design, so there is no
-reordering to do (§2.12). That leaves uncapped mercenary buying (§2.3) as the
-companion fix rather than a chain change.
+The AI economy is settled and **fixed 2026-12-26**: the AI runs the player's **full
+arrears-and-desertion model** (§2.2, `aiSalaryArrears`; a negative `aiTreasury` is
+debt), and **temple building stays where it is in the spending chain** (§2.12).
+Mercenaries follow an owner policy (§2.3): the AI always buys ones better than its
+best native of that class, and buys lesser ones only when out of arms, up to half
+its total salary bill.
 
 Two Persian-side asymmetries (one-sided uprisings, Persian neutral-city
 garrisons) are **confirmed design choices**, not defects — they balance Persia's
