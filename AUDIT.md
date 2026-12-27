@@ -284,7 +284,13 @@ suppress-then-fire-again cycle was not driven end to end.
 ## 2. S2 — silently wrong
 
 ### 2.1 The AI's strength view diverges from the canonical metric three ways
-**CONFIRMED — rewritten and MEASURED 2026-12-26 (axis 3).** Was narrower than the
+**FIXED 2026-12-26 (phase 3, AI strength).** `updateHUD`'s helpers moved to module scope
+and gained `unitStrength(s)`; the side bars, `_aiComputeBattleState` and
+`_aiScanWeakSector` all use it. The two fractions now include generals, as the bars do;
+`forceRatio` counts remaining soldiers but still leaves generals out. Guarded by
+`s2-1-ai-strength-view` and `s2-1-greek-garrison-can-charge`. Six battles stepped frame
+by frame to the first rout warning kept the AI's reading within 0.5 points of the bars.
+The anchor below no longer matches. Original entry, was CONFIRMED — rewritten and MEASURED 2026-12-26 (axis 3). Was narrower than the
 truth, mislocated one of its two anchors, and had the general mechanism wrong.
 `line-battle.html`
 Anchor: `(s.unitDmg != null ? s.unitDmg : s.dmg) || 0` (**2 matches** — one in
@@ -1120,7 +1126,9 @@ new defence entry point that omits the index, drops the player's casualties
 silently.
 
 ### 3.2 Four copies of the strength formula, one of them wrong
-**CONFIRMED.** `line-battle.html`
+**PARTLY FIXED 2026-12-26 with §2.1.** The bars and the AI share `unitStrength(s)`. The rout
+check and `_startDmg` keep their own copies, which agree with it. Original entry, was
+CONFIRMED: `line-battle.html`
 Anchors: `function unitDmgRating(s)`, `function _startDmg(s)`,
 `(s.unitDmg != null ? s.unitDmg : s.dmg) || 0`, and the rout check
 
@@ -2501,6 +2509,7 @@ running it:
 - **Escaping batch** — §3.5 (the battle layer has no escaping helper) and §3.10.
 - **Balance batch** — §2.13 (capital garrisons). Touches both files, since
   `MAP_TROOP_COUNTS` is a mirror.
+- **DONE 2026-12-26 — AI strength** — §2.1, and §3.2 in part.
 - **DONE 2026-12-26 — City ownership** — §2.21 (AI temples), §2.22 (captured-city
   income and recruiting), §2.23 (retaking a city that rebelled).
 - **DONE 2026-12-26 — Cheap wins** — §5.5 (delete two lines), §4.6 (two characters).
