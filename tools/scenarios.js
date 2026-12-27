@@ -216,6 +216,55 @@ function CAPITAL_PANEL(id, mapType, city, lat, lon, side, troops) {
   };
 }
 
+/* §2.5 / §2.6 / §2.16. A Persian player army stands at the gates of Greek Thebes
+   (garrison 22/9/6), where `def` is stationed. Three of its hoplites are wounded. */
+var THEBES = { lat: 38.32, lon: 23.32 };
+function DEFENDER(extra) {
+  var a = { cityName: 'Thebes', lat: THEBES.lat, lon: THEBES.lon, faction: 'G', role: 'garrison',
+            troops: { hoplite: 5, psiloi: 2 },
+            xp: { hoplite: XP(3, 300, 600).concat(XP(2, 600, 600)), psiloi: [] } };
+  Object.keys(extra || {}).forEach(function (k) { a[k] = extra[k]; });
+  return a;
+}
+function DEFENDER_SESSION(extra) {
+  var s = { playerSide: 'persia', difficulty: 'normal', mapYear: 490, treasury: 100000, taxRate: 8, orbitAngle: 90,
+            formationIdCounter: 500, enemyArmies: [DEFENDER()],
+            armies: [{ cityName: null, lat: THEBES.lat, lon: THEBES.lon + 0.01, troops: { saparabara: 9 }, uid: 1,
+                       xp: { saparabara: XP(9, 300, 300) }, moving: true,
+                       movePath: [[THEBES.lat, THEBES.lon + 0.01], [THEBES.lat, THEBES.lon]], moveWpIdx: 0, moveSegProg: 0.9,
+                       moveDestCityName: 'Thebes', moveDestLat: THEBES.lat, moveDestLon: THEBES.lon, moveAttackMapType: 'grand' }] };
+  Object.keys(extra || {}).forEach(function (k) { s[k] = extra[k]; });
+  return s;
+}
+/* Map: open the briefing, note its totals, press Launch. Battle: deploy, stepping
+   by hand. True once the battle has started. Always false while on the map. Page
+   changes go through the frame's own timer: started straight from the harness they
+   would resolve against tools/. */
+var LAUNCH_AND_DEPLOY =
+  '(function(){' +
+  'if (typeof window.toggleTime === "function") {' +
+  '  if (!window.__tk) { window.toggleTime(); window.__tk = 1; }' +
+  '  if (!window.__go && document.getElementById("cityatk-panel").style.display === "flex") { window.__go = 1;' +
+  '    sessionStorage.setItem("__brief", document.getElementById("cityatk-def-formations").textContent + "/" +' +
+  '      document.getElementById("cityatk-def-soldiers").textContent.replace(/[^0-9]/g, "")); setTimeout(window.doCityAttack, 0); }' +
+  '  return false; }' +
+  'if (typeof gameScene !== "object" || !gameScene || !gameScene.add || !gameScene.sys.isActive()) return false;' +
+  'if (!window.__c) { window.__c = 1; window.__t = 1000; sessionStorage.setItem("__staged", String(sessionStorage.getItem("aiOverrideTroops")));' +
+  '  game.loop.stop(); if (!(gameScene._aiMeleeStrokes||[]).length) startDrawTimer(); _abilitiesChosenForThisBattle = true; commitBattle(); }' +
+  'for (var i = 0; i < 20 && !battleStarted; i++) gameScene.sys.step(window.__t += 16.7, 16.7);' +
+  'return battleStarted; })()';
+var EA = 'JSON.parse(sessionStorage.getItem("enemyArmies"))';
+function RED(id, survived, hpRem) { return { id: id, survived: survived, kills: 100, hpRem: hpRem, hpCap: 600, garrison: false }; }
+
+/* The red three-soldier medallion the map draws for an enemy army. */
+var ENEMY_ICON = '[].find.call(document.querySelectorAll(".leaflet-marker-icon"), function(e){ return e.innerHTML.indexOf("#c84c4c") >= 0 && e.innerHTML.indexOf("ellipse") >= 0; })';
+function DEFENDER_RETURN(id, title, result, extra, checks) {
+  extra.armies = [{ cityName: 'Thebes', lat: THEBES.lat, lon: THEBES.lon, troops: { saparabara: 9 }, xp: { saparabara: XP(9, 300, 300) }, uid: 1 }];
+  extra.attackingCity = 'Thebes'; extra.attackingArmyIdx = 0; extra.lastBattleResult = result;
+  return { id: id, title: title, covers: ['AUDIT §2.5'], session: DEFENDER_SESSION(extra),
+           url: 'ancient-map.html', waitFor: 'typeof window.onYearAdvance === "function"', checks: checks };
+}
+
 var SCENARIOS = [
 
   /* ── Smoke: do the two big pages boot at all? ───────────────────────────
@@ -372,45 +421,6 @@ var SCENARIOS = [
   },
 
   /* ── Save contract — the deny list must actually hold ──────────────────── */
-  {
-    /* AUDIT §2.16 - the aiOverrideTroops leak.
-       A neutral-city attack stages BOTH enemyTroops (the revolt garrison) and
-       aiOverrideTroops (the co-located enemy army). The battle's handoff IIFE
-       branches on enemyTroops, so the merge-and-clear in the else half never
-       runs: the co-located army is dropped from this fight AND the key survives
-       into the next ordinary city attack, where it inflates that garrison.
-       Both checks below are `known` - they will flip to NOW PASSING once the
-       map's return processing clears the key. */
-    id: 's2-16-override-leak',
-    title: 'A neutral-city attack leaves aiOverrideTroops staged',
-    covers: ['AUDIT §2.16', 'CLAUDE.md §5 rule 1 - the consumer clears the key'],
-    session: {
-      playerSide: 'greece', mapYear: '499',
-      attackingCity: 'Sardis',
-      armyTroops: { hoplite: 20 },
-      armyXp: { hoplite: [] },
-      /* the revolt garrison - presence of this key is what sends the battle
-         down the branch that skips the override merge */
-      enemyTroops: { saparabara: 16, skirmisher: 7, medianCav: 4 },
-      enemyXp: {},
-      /* the co-located enemy army attackCity found within 0.15 deg */
-      aiOverrideTroops: { immortals: 12, heavyCav: 6 }
-    },
-    url: 'line-battle.html?from=map&mapType=large&city=Sardis',
-    waitFor: 'typeof window._enemyTroops === "object" && window._enemyTroops !== null',
-    checks: [
-      { name: 'revolt garrison was consumed',
-        expr: 'sessionStorage.getItem("enemyTroops") === null', expect: true },
-      { name: 'revolt garrison reached the enemy roster',
-        expr: '(window._enemyTroops.saparabara|0) === 16', expect: true },
-      { name: 'co-located army reached the enemy roster',
-        expr: '(window._enemyTroops.immortals|0) === 12', expect: true,
-        known: 'AUDIT 2.16 - the enemyTroops branch skips the aiOverrideTroops merge' },
-      { name: 'aiOverrideTroops was cleared',
-        expr: 'sessionStorage.getItem("aiOverrideTroops") === null', expect: true,
-        known: 'AUDIT 2.16 - nothing clears it on this path, so it leaks to the next battle' }
-    ]
-  },
   {
     /* AUDIT §8 phase 2 axis 2 - the save round trip.
        CLAUDE.md §5: a snapshot is sessionStorage minus _PTL_SAVE_DENY minus
@@ -1028,7 +1038,110 @@ var SCENARIOS = [
   CAPITAL_FIELD('s2-13-athens-garrison-deploys', 'greek', 'Athens', 'persia', 'saparabara'),
   CAPITAL_FIELD('s2-13-persepolis-garrison-deploys', 'persian', 'Persepolis', 'greece', 'hoplite'),
   CAPITAL_PANEL('s2-13-athens-attack-panel', 'greek', 'Athens', 38, 23.73, 'persia', { saparabara: 9 }),
-  CAPITAL_PANEL('s2-13-persepolis-attack-panel', 'persian', 'Persepolis', 29.93, 52.89, 'greece', { hoplite: 9 })
+  CAPITAL_PANEL('s2-13-persepolis-attack-panel', 'persian', 'Persepolis', 29.93, 52.89, 'greece', { hoplite: 9 }),
+
+  /* ---- §2.5: an enemy army that defends a city keeps its losses ---- */
+  { id: 's2-5-defender-launch', title: 'A defending army enters the battle with its own health and ids', covers: ['AUDIT §2.5'],
+    session: DEFENDER_SESSION(), local: { seenMapBriefing: true, seenBattleBriefing: true, showCoachMarks: false },
+    url: 'ancient-map.html', waitFor: LAUNCH_AND_DEPLOY,
+    setup: 'window.__b = soldiers.filter(function(s){ return s.team === "B" && s.kind !== "general"; });',
+    checks: [
+      { name: 'garrison and army all deploy (37 + 7)', expr: 'window.__b.length', expect: 44 },
+      { name: 'seven of them carry the army\'s ids',   expr: 'window.__b.filter(function(s){ return s._formationId; }).length', expect: 7 },
+      { name: 'the ids are all different',
+        expr: 'Object.keys(window.__b.reduce(function(o,s){ if (s._formationId) o[s._formationId] = 1; return o; }, {})).length', expect: 7 },
+      { name: 'the three wounded units start at half health',
+        expr: 'window.__b.filter(function(s){ return Math.abs(s.hp - 300) < 1 && s.subtype === "hoplite"; }).length', expect: 3 },
+      { name: 'the briefing counted all 44 units',     expr: 'sessionStorage.getItem("__brief").split("/")[0]', expect: '44' }
+    ] },
+  { id: 's2-5-defender-round-trip', title: 'Map to battle and back: after a lost attack the defenders stay weakened', covers: ['AUDIT §2.5'],
+    session: DEFENDER_SESSION(), local: { seenMapBriefing: true, seenBattleBriefing: true, showCoachMarks: false },
+    url: 'ancient-map.html',
+    /* In the battle: kill four of the army's units, lose, dismiss. Then wait for the map. */
+    waitFor: '(function(){ if (sessionStorage.getItem("__fought")) return typeof window.onYearAdvance === "function" && !sessionStorage.getItem("battleFormationReport");' +
+      'if (!' + LAUNCH_AND_DEPLOY + ') return false;' +
+      'var own = soldiers.filter(function(s){ return s.team === "B" && s._formationId; });' +
+      'own.filter(function(s){ return s.subtype === "hoplite"; }).slice(0,3).concat(own.filter(function(s){ return s.subtype === "psiloi"; }).slice(0,1))' +
+      '  .forEach(function(s){ s.hp = 0; s.alive = false; });' +
+      'sessionStorage.setItem("__fought", String(own.length)); endBattle("RED", "test"); setTimeout(dismissResults, 0); return false; })()',
+    checks: [
+      { name: 'two hoplites and one psiloi are left',
+        expr: 'JSON.stringify(' + EA + '[0].troops)', expect: '{"hoplite":2,"psiloi":1}' },
+      { name: 'the army still holds Thebes',       expr: EA + '[0].cityName', expect: 'Thebes' },
+      { name: 'nothing is left staged for the next battle',
+        expr: 'sessionStorage.getItem("aiOverrideTroops") === null && sessionStorage.getItem("aiOverrideXp") === null', expect: true }
+    ] },
+  DEFENDER_RETURN('s2-5-defender-win-retreats', 'After a won attack the surviving defenders retreat with their losses', 'win',
+    { enemyArmies: [DEFENDER({ troops: { hoplite: 5 }, xp: { hoplite: XP(5, 600, 600) } }),
+                    DEFENDER({ cityName: 'Sparta', lat: 37.08, lon: 22.43, troops: { hoplite: 4 }, xp: { hoplite: XP(4, 600, 600) } })],
+      battleFormationReport: { blue: {}, red: { hoplite: [RED('h5_0', false, 0), RED('h5_1', false, 0), RED('h5_2', false, 0), RED('h5_3', true, 150), RED('h5_4', true, 600), RED(null, false, 0), RED(null, true, 600)] } } },
+    [ { name: 'two of five are left',               expr: EA + '[0].troops.hoplite', expect: 2 },
+      { name: 'the wounded one stays wounded',      expr: EA + '[0].xp.hoplite[0].hpRem', expect: 150 },
+      { name: 'it earned experience',               expr: EA + '[0].xp.hoplite[0].xp', expect: 2 },
+      { name: 'it is on the march away',            expr: '!!' + EA + '[0].movePath || ' + EA + '[0].cityName !== "Thebes"', expect: true },
+      { name: 'an army elsewhere is untouched',     expr: EA + '[1].troops.hoplite', expect: 4 },
+      { name: 'surviving garrison units form no army', expr: EA + '.length', expect: 2 } ]),
+  DEFENDER_RETURN('s2-5-defender-wiped-out', 'A defending army with no survivors is removed, win or lose', 'loss',
+    { aiState: { momentum: 0, doctrine: 'defensive', strikeArmyIdx: 1, raidArmyIdx: 0, lastChokeKeys: [], recruitCooldown: {} },
+      enemyArmies: [DEFENDER({ troops: { hoplite: 2 }, xp: { hoplite: XP(2, 600, 600) } }),
+                    DEFENDER({ cityName: 'Sparta', lat: 37.08, lon: 22.43, role: 'strike', troops: { hoplite: 4 }, xp: { hoplite: XP(4, 600, 600) } })],
+      battleFormationReport: { blue: {}, red: { hoplite: [RED('h2_0', false, 0), RED('h2_1', false, 0), RED(null, true, 600)] } } },
+    [ { name: 'only the other army is left',        expr: EA + '.map(function(a){ return a.cityName; }).join()', expect: 'Sparta' },
+      { name: 'the strike order follows its army',  expr: 'JSON.parse(sessionStorage.getItem("aiState")).strikeArmyIdx', expect: 0 },
+      { name: 'the raid order is cleared',          expr: 'JSON.parse(sessionStorage.getItem("aiState")).raidArmyIdx', expect: -1 } ]),
+  DEFENDER_RETURN('s2-5-bystander-without-records', 'Control: an army that did not fight is left alone', 'loss',
+    { enemyArmies: [DEFENDER({ troops: { hoplite: 6 }, xp: {} })],
+      battleFormationReport: { blue: {}, red: { hoplite: [RED(null, false, 0), RED(null, true, 600)] } } },
+    [ { name: 'it still has all six units',         expr: EA + '[0].troops.hoplite', expect: 6 } ]),
+
+  /* ---- §2.6 / §2.16: rebels fight alone, and nothing leaks to the next battle ---- */
+  { id: 's2-16-rebel-city-fights-alone', title: 'An enemy army beside a rebel city joins neither the briefing nor any battle', covers: ['AUDIT §2.16', 'AUDIT §2.6'],
+    session: DEFENDER_SESSION({ neutralCities: ['Thebes'], neutralCityYear: { Thebes: 491 }, aiOverrideTroops: { immortals: 12 } }),
+    local: { seenMapBriefing: true, seenBattleBriefing: true, showCoachMarks: false },
+    url: 'ancient-map.html', waitFor: LAUNCH_AND_DEPLOY,
+    setup: 'window.__b = soldiers.filter(function(s){ return s.team === "B" && s.kind !== "general"; });',
+    checks: [
+      { name: 'the briefing lists the 37 rebels',   expr: 'sessionStorage.getItem("__brief").split("/")[0]', expect: '37' },
+      { name: '37 rebels deploy',                   expr: 'window.__b.length', expect: 37 },
+      { name: 'no Greek unit is among them',        expr: 'window.__b.filter(function(s){ return UNIT_STATS[s.subtype].side === "greece"; }).length', expect: 0 },
+      { name: 'nothing is staged for a later one',  expr: 'sessionStorage.getItem("__staged")', expect: 'null' } ] },
+
+  /* ---- A city garrison is not an army: never drawn as one, never billed ---- */
+  { id: 's-garrison-not-in-replenish', title: 'Defending a city: garrison losses show in the results, not in the replenish panel',
+    covers: ['CLAUDE.md §5 battle handoff'],
+    session: { playerSide: 'greece', difficulty: 'normal', mapYear: 490, treasury: 100000, taxRate: 8, orbitAngle: 90,
+      armies: [{ cityName: 'Thebes', lat: THEBES.lat, lon: THEBES.lon, troops: { hoplite: 5 }, xp: { hoplite: XP(5, 600, 600) }, uid: 1 }],
+      enemyArmies: [DEFENDER({ faction: 'P', role: 'strike', strikeTarget: '38.32,23.32', troops: { saparabara: 6 }, xp: { saparabara: XP(6, 300, 300) } })],
+      armyTroops: { hoplite: 9 },
+      armyXp: { hoplite: XP(5, 600, 600).concat([1, 2, 3, 4].map(function () { return { id: null, xp: 0, kills: 0, hpRem: 600, hpCap: 600, garrison: true }; })) },
+      enemyTroops: { saparabara: 6 }, enemyXp: { saparabara: XP(6, 300, 300) },
+      defenseMode: 1, attackingCity: 'Thebes', attackingEnemyArmyIdx: 0, defensePlayerArmyIdx: 0, defenseGarrMelee: 4 },
+    local: { seenMapBriefing: true, seenBattleBriefing: true, showCoachMarks: false },
+    url: 'line-battle.html?from=map&mapType=grand&city=Thebes&defenseMode=1',
+    /* Lose two of the army's units and three of the garrison's, win, go back to the map. */
+    waitFor: '(function(){ if (sessionStorage.getItem("__fought")) return typeof window.onYearAdvance === "function" && document.getElementById("replenish-panel").style.display === "flex";' +
+      'if (!' + LAUNCH_AND_DEPLOY + ') return false;' +
+      'var a = soldiers.filter(function(s){ return s.team === "A" && s.kind === "melee"; }), g = a.filter(function(s){ return s._isGarrison; });' +
+      'a.filter(function(s){ return !s._isGarrison; }).slice(0,2).concat(g.slice(0,3)).forEach(function(s){ s.hp = 0; s.alive = false; });' +
+      'endBattle("BLUE", "test"); sessionStorage.setItem("__fought", document.getElementById("results-breakdown").textContent);' +
+      'setTimeout(dismissResults, 0); return false; })()',
+    checks: [
+      { name: 'the results screen still lists the garrison', expr: 'sessionStorage.getItem("__fought").indexOf("City Garrison") >= 0', expect: true },
+      { name: 'the panel counts only the army\'s two units',
+        expr: '(document.getElementById("rep-cas-rows").textContent.match(/\\d+ formations? lost/) || [])[0]', expect: '2 formations lost' },
+      { name: 'the army keeps its own three units',          expr: 'JSON.parse(sessionStorage.getItem("armies"))[0].troops.hoplite', expect: 3 },
+      { name: 'the garrison did not become an army',         expr: 'JSON.parse(sessionStorage.getItem("armies")).length', expect: 1 }
+    ] },
+  { id: 's-field-army-label', title: 'An enemy army without strike or raid orders is labelled a field army', covers: [],
+    session: { playerSide: 'persia', difficulty: 'normal', mapYear: 490, treasury: 100000, taxRate: 8, orbitAngle: 90, enemyArmies: [DEFENDER()] },
+    local: { seenMapBriefing: true, showCoachMarks: false },
+    url: 'ancient-map.html', waitFor: 'typeof window.onYearAdvance === "function" && !!' + ENEMY_ICON,
+    setup: ENEMY_ICON + '.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));',
+    checks: [
+      { name: 'it says Field Army',  expr: '/Field Army/.test((document.querySelector(".leaflet-popup") || {}).textContent)', expect: true },
+      { name: 'it does not say Garrison', expr: '/Garrison/.test((document.querySelector(".leaflet-popup") || {}).textContent)', expect: false }
+    ] }
 ];
+
 
 if (typeof window !== 'undefined') { window.SCENARIOS = SCENARIOS; window.RAW_SESSION_KEYS = RAW_SESSION_KEYS; }

@@ -490,6 +490,19 @@ blacksmith warning when raising a multi-city levy — warned when the city will
 stay above its real threshold, or not warned when it will drop below.
 
 ### 2.5 Co-located enemy armies fight as fresh formations and record no losses
+**FIXED 2026-12-27.** The original entry (below) called this a two-line fix. It was
+not: besides `aiOverrideXp` having no writer, **the map never applied the red half of
+the report after a city attack at all**, won or lost, so ids alone would have changed
+nothing. `attackCity` now stages each stationed army's records in `aiOverrideXp`, and
+the return processing applies `_formReport.red` to them before the retreat, removing
+an army with no survivors. Two traps: `applyFormationReport` sets the troop count from
+the number of records, so `ensureFormationRecords` fills in missing ones at launch and
+the return only touches armies whose own ids are in the report; and the attack briefing
+totals count records, so the garrison gets blank ones. Reproduced on the old version,
+then guarded by the five `s2-5-*` scenarios, one of them map to battle and back.
+
+Original entry:
+
 **CONFIRMED; producer pinpointed 2026-12-26.** `ancient-map.html` /
 `line-battle.html`
 Anchor: `aiOverrideXp` (**4 matches** — read and removed in the battle, listed in
@@ -526,6 +539,9 @@ whole consuming half already exists and is correct.
 dropped from the battle rather than merely id-less.
 
 ### 2.6 `attackCity` can inherit a stale enemy stack
+**FIXED 2026-12-27.** `attackCity` clears both override keys before staging anything.
+Guarded by `s2-16-rebel-city-fights-alone`, which seeds a stale one. Original entry:
+
 **CONFIRMED.** `ancient-map.html`
 Anchor: `if (Object.keys(extraTroops).length > 0) {`
 
@@ -787,6 +803,12 @@ empire panel, the levy system and the AI all see 10 %.
 which is already in scope at both sites. Two lines.
 
 ### 2.16 `aiOverrideTroops` leaks past a neutral-city attack and inflates the next city's garrison
+**FIXED 2026-12-27.** The map's return processing clears `aiOverrideTroops` and
+`aiOverrideXp` with the other transient keys. A city in revolt is defended by its
+rebels alone: the attack no longer stages an enemy army standing beside it, and the
+briefing no longer lists one. Guarded by `s2-16-rebel-city-fights-alone`, which
+replaced `s2-16-override-leak`. Original entry:
+
 **CONFIRMED 2026-12-26 (phase 2, handoff axis), and REPRODUCED in a running
 browser the same day.** `ancient-map.html` / `line-battle.html`
 Harness scenario: `s2-16-override-leak` (two `known` checks — they flip to NOW
@@ -2529,6 +2551,7 @@ running it:
   has confirmed the AI gets the player's full arrears-and-desertion model, and
   that **temple building stays where it is in the chain** (§2.12).
 - **Escaping batch** — §3.5 (the battle layer has no escaping helper) and §3.10.
+- **DONE 2026-12-27 — Defender losses** — §2.5, §2.6 and §2.16.
 - **DONE 2026-12-27 — Balance batch** — §2.13 (capital garrisons). Touches both files, since
   `MAP_TROOP_COUNTS` is a mirror.
 - **DONE 2026-12-26 — AI strength** — §2.1, and §3.2 in part.

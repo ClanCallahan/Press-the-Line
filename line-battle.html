@@ -10907,10 +10907,12 @@ function endBattle(winner, reason) {
   if (fromMap) {
     // Legacy casualties breakdown (used by results UI only) — keep class-level for display
     const hpMax = {melee: MELEE_HP, archer: ARCHER_HP, cavalry: CAVALRY_HP};
+    // The map's replenish panel reads this, so a city garrison is left out: it refills
+    // itself. The results breakdown still lists it separately.
     const cas = {};
     ['melee','archer','cavalry'].forEach(k => {
-      const alive = soldiers.filter(s => s.team==='A' && s.kind===k && s.alive);
-      const dead  = soldiers.filter(s => s.team==='A' && s.kind===k && !s.alive);
+      const alive = soldiers.filter(s => s.team==='A' && s.kind===k && s.alive && !s._isGarrison);
+      const dead  = soldiers.filter(s => s.team==='A' && s.kind===k && !s.alive && !s._isGarrison);
       const hpRem = Math.round(alive.reduce((sum,s) => sum + Math.max(0, s.hp), 0));
       const hpCap = alive.reduce((sum,s) => sum + (s.maxHp || hpMax[k] || 500), 0);
       cas[k] = {

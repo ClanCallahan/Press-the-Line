@@ -1213,6 +1213,8 @@ function troopIconSVG(sub, px) {
   sessionStorage.removeItem('defenseGarrMelee');
   sessionStorage.removeItem('defenseGarrArcher');
   sessionStorage.removeItem('defenseGarrCavalry');
+  sessionStorage.removeItem('aiOverrideTroops');
+  sessionStorage.removeItem('aiOverrideXp');
   // Suppress regular attack-win city-capture logic for defense battles
   if (_defenseMode) { battleResult = null; attackedCity = null; }
 
@@ -1446,28 +1448,47 @@ function troopIconSVG(sub, px) {
     return native || capturedCities.indexOf(name) >= 0;
   }
 
+  // Every formation needs a record with an id before a battle: losses come back by
+  // id, and applyFormationReport counts troops from the records.
+  function ensureFormationRecords(a) {
+    a.xp = a.xp || {};
+    Object.keys(a.troops || {}).forEach(function(sub) {
+      var arr = a.xp[sub] = a.xp[sub] || [];
+      arr.forEach(function(e) { if (!e.id) e.id = newFId(); });
+      var missing = (a.troops[sub] || 0) - arr.length;
+      if (missing > 0) a.xp[sub] = arr.concat(makeXpArr(missing, unitMaxHp(sub, aiNativeSide())));
+    });
+  }
+
   window.attackCity = function(name, mapType) {
     sessionStorage.setItem('attackingCity', name);
     // Store the target city's population for the post-win replenishment panel
     var cityPop = getEffectiveCityPop ? getEffectiveCityPop(name) : (CITY_POPS[name] || 0);
     sessionStorage.setItem('conqueredCityPop', cityPop);
 
-    // Check for enemy armies co-located with this city — add to AI forces
+    // Enemy armies standing at this city join its defence. Their formation records
+    // go along, so they fight at their real health and the battle can report their
+    // losses back by id. A city in revolt is defended by its rebels alone.
+    sessionStorage.removeItem('aiOverrideTroops');
+    sessionStorage.removeItem('aiOverrideXp');
     var coords = CITY_COORDS[name];
-    if (coords) {
-      var garr = (GARRISON_BY_MAPTYPE || {})[mapType] || {melee:10, archer:5, cavalry:3};
+    if (coords && neutralCities.indexOf(name) < 0) {
       var cp = coords.split(',');
       var cLat = parseFloat(cp[0]), cLon = parseFloat(cp[1]);
-      var extraTroops = {};
+      var extraTroops = {}, extraXp = {};
       (enemyArmies || []).forEach(function(a) {
-        if (Math.abs(a.lat - cLat) < 0.15 && Math.abs(a.lon - cLon) < 0.15 && a.troops) {
+        if (a && a.troops && Math.abs(a.lat - cLat) < 0.15 && Math.abs(a.lon - cLon) < 0.15) {
+          ensureFormationRecords(a);
           Object.keys(a.troops).forEach(function(sub) {
             extraTroops[sub] = (extraTroops[sub] || 0) + (a.troops[sub] || 0);
+            extraXp[sub]     = (extraXp[sub] || []).concat(a.xp[sub] || []);
           });
         }
       });
       if (Object.keys(extraTroops).length > 0) {
         sessionStorage.setItem('aiOverrideTroops', JSON.stringify(extraTroops));
+        sessionStorage.setItem('aiOverrideXp',     JSON.stringify(extraXp));
+        sessionStorage.setItem('enemyArmies',      JSON.stringify(enemyArmies));
       }
     }
 
@@ -8410,7 +8431,9 @@ function troopIconSVG(sub, px) {
       if (total === 0) return;
       var dp = enemyArmyDisplayPos[idx];
       var ss = enemySupply[idx];
-      var roleLabel = a.role === 'strike' ? '⚔ Strike Force' : a.role === 'raid' ? '🗡 Raiding Party' : '🏰 Garrison';
+      // role 'garrison' only means "no strike or raid orders". These are field armies;
+      // a city's garrison never leaves it and is never drawn.
+      var roleLabel = a.role === 'strike' ? '⚔ Strike Force' : a.role === 'raid' ? '🗡 Raiding Party' : '🛡 Field Army';
       var lines = [];
       ['melee','archer','cavalry'].forEach(function(cls) {
         var classVariants = Object.keys(troops).filter(function(k){ return (troops[k]||0) > 0 && UNIT_STATS[k] && UNIT_STATS[k].class === cls; });
@@ -9947,7 +9970,7 @@ function troopIconSVG(sub, px) {
 
     // Garrison materialized to subtypes: neutral → Persian defaults; else the
     // enemy faction's default variant per class.
-    var defenderTroops = {};
+    var defenderTroops = {}, defenderXp = {};
     if (isNeutral) {
       if (garr.melee   > 0) defenderTroops.saparabara = (defenderTroops.saparabara || 0) + garr.melee;
       if (garr.archer  > 0) defenderTroops.skirmisher = (defenderTroops.skirmisher || 0) + garr.archer;
@@ -9959,18 +9982,26 @@ function troopIconSVG(sub, px) {
       if (garr.cavalry > 0 && ev.cavalry) defenderTroops[ev.cavalry] = (defenderTroops[ev.cavalry] || 0) + garr.cavalry;
     }
     // Add any enemy armies sitting on the city (these line-battle folds into the
-    // defenders via aiOverrideTroops, as fresh formations).
+    // defenders via aiOverrideTroops / aiOverrideXp). Rebels fight alone.
     var coords = CITY_COORDS[cityName];
-    if (coords) {
+    if (coords && !isNeutral) {
       var cp = coords.split(','), cLat = parseFloat(cp[0]), cLon = parseFloat(cp[1]);
       (enemyArmies || []).forEach(function(ea) {
         if (ea && ea.troops && Math.abs(ea.lat - cLat) < 0.15 && Math.abs(ea.lon - cLon) < 0.15) {
           Object.keys(ea.troops).forEach(function(sub) {
             defenderTroops[sub] = (defenderTroops[sub] || 0) + (ea.troops[sub] || 0);
+            defenderXp[sub]     = (defenderXp[sub] || []).concat((ea.xp && ea.xp[sub]) || []);
           });
         }
       });
     }
+
+    // The totals count records, so units without one (the garrison) get a blank:
+    // full health.
+    Object.keys(defenderTroops).forEach(function(sub) {
+      var recs = defenderXp[sub] = defenderXp[sub] || [];
+      while (recs.length < defenderTroops[sub]) recs.push(null);
+    });
 
     document.getElementById('cityatk-city-name').textContent = cityName;
     _fillBriefing({
@@ -9978,7 +10009,7 @@ function troopIconSVG(sub, px) {
       leftFormations:'cityatk-atk-formations', leftSoldiers:'cityatk-atk-soldiers', leftStrength:'cityatk-atk-strength',
       rightFormations:'cityatk-def-formations', rightSoldiers:'cityatk-def-soldiers', rightStrength:'cityatk-def-strength'
     }, { troops:a.troops, xp:a.xp, side:playerSide },
-       { troops:defenderTroops, xp:null, side:defenderSide });
+       { troops:defenderTroops, xp:defenderXp, side:defenderSide });
 
     var panel = document.getElementById('cityatk-panel');
     panel.dataset.armyIdx    = armyIdx;
@@ -10851,6 +10882,36 @@ function troopIconSVG(sub, px) {
     setTimeout(function(){
       if (typeof window.showBattleCasualtyPopup === 'function') window.showBattleCasualtyPopup();
     }, 350);
+  }
+
+  // ── City attack, won or lost: the enemy armies that defended keep their losses.
+  //    Only armies whose own formation ids are in the report fought in it.
+  if (!_defenseMode && _origAttackedCity && _formReport && _formReport.red && CITY_COORDS[_origAttackedCity]) {
+    var _dfp = CITY_COORDS[_origAttackedCity].split(','), _dfLat = parseFloat(_dfp[0]), _dfLon = parseFloat(_dfp[1]);
+    var _dfIds = {}, _dfChanged = false, _dfAis = loadAiState();
+    Object.keys(_formReport.red).forEach(function(sub) {
+      (_formReport.red[sub] || []).forEach(function(r) { if (r.id) _dfIds[r.id] = true; });
+    });
+    for (var _dfi = enemyArmies.length - 1; _dfi >= 0; _dfi--) {
+      var _dfa = enemyArmies[_dfi];
+      if (!_dfa || !_dfa.xp || Math.abs(_dfa.lat - _dfLat) >= 0.15 || Math.abs(_dfa.lon - _dfLon) >= 0.15) continue;
+      var _dfFought = Object.keys(_dfa.xp).some(function(sub) {
+        return (_dfa.xp[sub] || []).some(function(e) { return _dfIds[e.id]; });
+      });
+      if (!_dfFought) continue;
+      applyFormationReport(_dfa, _formReport.red);
+      _dfChanged = true;
+      if (troopsTotal(_dfa.troops) === 0) {
+        enemyArmies.splice(_dfi, 1);
+        if (_dfAis.strikeArmyIdx === _dfi) _dfAis.strikeArmyIdx = -1; else if (_dfAis.strikeArmyIdx > _dfi) _dfAis.strikeArmyIdx--;
+        if (_dfAis.raidArmyIdx === _dfi) _dfAis.raidArmyIdx = -1; else if (_dfAis.raidArmyIdx > _dfi) _dfAis.raidArmyIdx--;
+      }
+    }
+    if (_dfChanged) {
+      saveAiState(_dfAis);
+      sessionStorage.setItem('enemyArmies', JSON.stringify(enemyArmies));
+      renderEnemyArmies();
+    }
   }
 
   // ── Regular win: retreat or destroy enemy armies at the captured city,
