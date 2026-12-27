@@ -8309,8 +8309,9 @@ function troopIconSVG(sub, px) {
     large:   {melee:16, archer:7,  cavalry:4},
     grand:   {melee:22, archer:9,  cavalry:6},
     massive: {melee:28, archer:12, cavalry:8},
-    greek:   {melee:14, archer:6,  cavalry:4},
-    persian: {melee:18, archer:8,  cavalry:5},
+    // The two capitals hold the biggest garrisons: taking one ends the campaign.
+    greek:   {melee:100, archer:50, cavalry:30},
+    persian: {melee:100, archer:50, cavalry:30},
   };
 
   var ENEMY_FACTION      = playerSide === 'greece' ? 'P' : 'G';

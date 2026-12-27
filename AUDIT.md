@@ -639,6 +639,14 @@ was replaced by the `aiBuildTemples` call and the weights table is never read
 ---
 
 ### 2.13 The two capitals have the weakest large garrisons in the game
+**FIXED 2026-12-27, at sizes the owner chose:** both capitals now hold 100 melee,
+50 ranged and 30 cavalry (180), the largest garrison in the game, in both copies of
+the table. The table is still keyed by `mapType`; the capital tiers just carry their
+own numbers. All 180 reach the field at both cities, and a full battle was stepped by
+script at each. Guarded by `s2-13-athens-garrison-deploys`,
+`s2-13-persepolis-garrison-deploys` and the two `s2-13-*-attack-panel` scenarios,
+which read the map's copy. Side effect: §3.26. Original entry, with the old sizes:
+
 **CONFIRMED 2026-12-25 (pass 4, promoted from the §3.9 lead bucket).**
 `ancient-map.html` + `line-battle.html`
 Anchor: `greek:   { melee: 14, archer:  6, cavalry: 4 },` (**1 match per file**)
@@ -1986,6 +1994,20 @@ Sardis fell.
 Not scored as a defect — the comment marks it as deferred work. Recorded so the
 deferral is in the register rather than only in a comment.
 
+### 3.26 Large cavalry wings deploy overlapping the infantry line
+**CONFIRMED 2026-12-27 by running it.** `line-battle.html`
+Anchor: `const wingLen   = Math.max(cavSp * 1.5, perWing * cavSp + 30);`
+
+`generateAIPlacement` centres each wing a fixed `cavWingOffset` beyond the end of the
+melee line, but the wing's length grows with the cavalry count. Past a certain size
+its inner half reaches back over the line. At 30 cavalry (a capital, §2.13), 6 of
+them started within 24px of an infantry unit at Athens and 8 at Persepolis. The
+separation pass clears it within about two seconds of the battle starting, so it is
+cosmetic. Any AI army with that much cavalry does the same.
+
+*Fix shape:* place the wing by its inner end rather than its centre. Tracked by the
+`known` check in the two `s2-13-*-garrison-deploys` scenarios.
+
 ### 4.11 Three dead members of the tutorial's cross-block interface
 **CONFIRMED by occurrence count 2026-12-26 (axis 5). New.**
 `line-battle.html`, `ancient-map.html`
@@ -2507,7 +2529,7 @@ running it:
   has confirmed the AI gets the player's full arrears-and-desertion model, and
   that **temple building stays where it is in the chain** (§2.12).
 - **Escaping batch** — §3.5 (the battle layer has no escaping helper) and §3.10.
-- **Balance batch** — §2.13 (capital garrisons). Touches both files, since
+- **DONE 2026-12-27 — Balance batch** — §2.13 (capital garrisons). Touches both files, since
   `MAP_TROOP_COUNTS` is a mirror.
 - **DONE 2026-12-26 — AI strength** — §2.1, and §3.2 in part.
 - **DONE 2026-12-26 — City ownership** — §2.21 (AI temples), §2.22 (captured-city
