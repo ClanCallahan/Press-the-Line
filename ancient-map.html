@@ -1216,7 +1216,17 @@ function troopIconSVG(sub, px) {
   // Suppress regular attack-win city-capture logic for defense battles
   if (_defenseMode) { battleResult = null; attackedCity = null; }
 
-  if (battleResult === 'win' && attackedCity && capturedCities.indexOf(attackedCity) < 0) {
+  // A captured city that rebelled, or that the enemy took after it rebelled, can
+  // still be listed in capturedCities. It is not held, so winning there must
+  // capture it again (AUDIT.md 2.23).
+  function stillHeldCapture(name) {
+    if (capturedCities.indexOf(name) < 0) return false;
+    if (neutralCities.indexOf(name) >= 0) return false;
+    var lost = JSON.parse(sessionStorage.getItem('lostCities') || '{}');
+    return !(Array.isArray(lost) ? lost.indexOf(name) >= 0 : lost.hasOwnProperty(name));
+  }
+
+  if (battleResult === 'win' && attackedCity && !stillHeldCapture(attackedCity)) {
     // If the captured city was in revolt, it rejoins the victor's empire.
     var _wasNeutral = neutralCities.indexOf(attackedCity) >= 0;
     if (_wasNeutral) {
@@ -1225,7 +1235,7 @@ function troopIconSVG(sub, px) {
       sessionStorage.setItem('neutralCities',   JSON.stringify(neutralCities));
       sessionStorage.setItem('neutralCityYear', JSON.stringify(neutralCityYear));
     }
-    capturedCities.push(attackedCity);
+    if (capturedCities.indexOf(attackedCity) < 0) capturedCities.push(attackedCity);
     sessionStorage.setItem('capturedCities', JSON.stringify(capturedCities));
     // Defer the leave/burn/convert decision until temple state is initialized.
     sessionStorage.setItem('pendingTempleCaptureCity', attackedCity);
@@ -8467,8 +8477,8 @@ function troopIconSVG(sub, px) {
 
   // Every city the AI holds: its natives the player has not captured, plus the
   // cities it has taken (lostCitiesOnLoad), minus any in revolt - a neutral city
-  // belongs to nobody. The AI's income and its temple building both read this
-  // list (AUDIT.md 2.21, 2.22).
+  // belongs to nobody. The AI's income, recruitment and temple building all read
+  // this list (AUDIT.md 2.21, 2.22).
   function aiOwnedCities() {
     var enemyNative = ENEMY_FACTION === 'P' ? PERSIAN_NATIVE : GREEK_NATIVE;
     var held = enemyNative.filter(function(n){ return capturedCities.indexOf(n) < 0; });
@@ -8760,10 +8770,8 @@ function troopIconSVG(sub, px) {
     var aiTreasury = parseInt(sessionStorage.getItem('aiTreasury') || '50000', 10);
     var aiArms     = parseInt(sessionStorage.getItem('aiArms')     || '20000', 10);
 
-    var enemyNative = ENEMY_FACTION === 'P' ? PERSIAN_NATIVE : GREEK_NATIVE;
-    var enemyCities = enemyNative.filter(function(name) {
-      return capturedCities.indexOf(name) < 0;
-    });
+    // Every city it holds, captured ones included; never one in revolt.
+    var enemyCities = aiOwnedCities();
 
     // Sort by popBudget descending — biggest-capacity cities recruit first so
     // they get fair share of the AI's treasury/arms before smaller cities drain it.
@@ -10493,6 +10501,12 @@ function troopIconSVG(sub, px) {
       // If the AI took a city that would otherwise be the player's, record the loss.
       var wouldBePlayers = (playerSide === 'greece' ? (reg.gk === 1) : (reg.gk === 0))
         || capturedCities.indexOf(name) >= 0;
+      // No longer the player's capture, as on the other two ways to lose a city.
+      var _ci = capturedCities.indexOf(name);
+      if (_ci >= 0) {
+        capturedCities.splice(_ci, 1);
+        sessionStorage.setItem('capturedCities', JSON.stringify(capturedCities));
+      }
       if (wouldBePlayers) {
         var _lc = JSON.parse(sessionStorage.getItem('lostCities') || '{}');
         if (Array.isArray(_lc)) { var _m = {}; _lc.forEach(function(x){ _m[x] = null; }); _lc = _m; }

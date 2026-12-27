@@ -985,8 +985,9 @@ debt), and **temple building stays where it is in the spending chain** (§2.12).
 Mercenaries follow an owner policy (§2.3): the AI always buys ones better than its
 best native of that class, and buys lesser ones only when out of arms, up to half
 its total salary bill. A city the AI captures pays the AI, a neutral city pays neither
-side, and the AI builds temples only in cities it holds: income and temples both read
-`aiOwnedCities()` (§2.21, §2.22). `aiRaiseArmies` still keeps its own native-only list.
+side, and the AI recruits and builds temples only in cities it holds: all three read
+`aiOwnedCities()` (§2.21, §2.22). A city can be in `capturedCities` *and*
+`neutralCities` after a revolt, so never read `capturedCities` alone as "held" (§2.23).
 
 Two Persian-side asymmetries (one-sided uprisings, Persian neutral-city
 garrisons) are **confirmed design choices**, not defects — they balance Persia's
