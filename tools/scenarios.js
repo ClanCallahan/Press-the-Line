@@ -265,6 +265,52 @@ function DEFENDER_RETURN(id, title, result, extra, checks) {
            url: 'ancient-map.html', waitFor: 'typeof window.onYearAdvance === "function"', checks: checks };
 }
 
+/* AUDIT §1.6. Load a doctored save from slot 1 the way a player does, wait for the
+   map it opens, then click every marker. The tag is spelled out in some values and
+   hidden as \u003c in others. */
+function LOAD_BAD_SAVE(id, page, where) {
+  var tag = '<img src=x onerror="window.__PWNED=1">', J = JSON.stringify;
+  var hide = function (s) { return s.replace(/</g, '\\u003c').replace(/>/g, '\\u003e'); };
+  return { id: id, title: 'A doctored save loaded from the ' + where + ' cannot run code', covers: ['AUDIT §1.6'],
+    session: { playerSide: 'greece', mapYear: 480 },
+    local: { seenMapBriefing: true, showCoachMarks: false, 'save.slot1': { v: 1, name: 'Bad', ts: 1, year: 490, faction: 'greece', data: {
+      playerSide: 'greece', difficulty: tag, mapYear: '490', treasury: '100000', taxRate: '8', orbitAngle: '90', enemyArmies: '[]',
+      armies: hide(J([{ cityName: 'Athens', lat: 38, lon: 23.73, uid: 1, troops: { hoplite: 3 }, xp: {}, note: tag }])),
+      lostCities: J({ Sparta: tag }), neutralCities: '["Thebes"]', neutralCityYear: hide(J({ Thebes: tag })),
+      temples: hide(J([{ tid: tag, city: 'Athens' }])) } } },
+    url: page,
+    waitFor: 'typeof ptlLoadSaveAndGo === "function" && (sessionStorage.getItem("mapYear") === "490" || (window.__ld || (window.__ld = 1, setTimeout(function(){ ptlLoadSaveAndGo("slot1"); }, 0)), false))' +
+      ' && typeof window.onYearAdvance === "function" && !window.__ld && document.querySelectorAll(".leaflet-marker-icon").length > 80',
+    setup: 'window.__txt = ""; window.__img = 0; [].forEach.call(document.querySelectorAll(".leaflet-marker-icon"), function(e){' +
+      '  e.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));' +
+      '  window.__img += document.querySelectorAll("img[src=\'x\']").length;' +
+      '  window.__txt += [].map.call(document.querySelectorAll(".leaflet-popup"), function(p){ return p.textContent; }).join(" "); });',
+    checks: [
+      { name: 'no image injected',                 expr: 'window.__img', expect: 0 },
+      { name: 'nothing ran',                       expr: 'typeof window.__PWNED', expect: 'undefined' },
+      { name: 'the lost city popup was opened',    expr: '/Fallen to the Enemy/.test(window.__txt)', expect: true },
+      { name: 'the rebel city popup was opened',   expr: '/In Revolt/.test(window.__txt)', expect: true },
+      { name: 'no loaded value holds a tag, spelled or hidden',
+        expr: 'Object.keys(sessionStorage).filter(function(k){ return /[<>]|\\\\u003[ce]/i.test(sessionStorage.getItem(k)); }).join()', expect: '' }
+    ] };
+}
+/* Control: a real save, with awkward but legitimate text, comes back byte for byte. */
+function LOAD_GOOD_SAVE(id, page, where) {
+  var J = JSON.stringify;
+  var data = { playerSide: 'greece', difficulty: 'normal', mapYear: '488', treasury: '-2500', taxRate: '8', orbitAngle: '269.60000000000036',
+    armies: J(DEFENDER_SESSION().armies), enemyArmies: J(DEFENDER_SESSION().enemyArmies), lostCities: J({ Sparta: 491, Corinth: null }),
+    erasedCities: J({ Sardis: { newName: 'N\u00e9a "Hellas" & Sons', history: 'Razed\nthen rebuilt \u2694 \\ 50%' } }), aiState: J(NO_RECRUIT) };
+  return { id: id, title: 'Control: a normal save loaded from the ' + where + ' is unchanged', covers: ['AUDIT §1.6'],
+    session: { playerSide: 'greece', mapYear: 480 }, local: { seenMapBriefing: true, showCoachMarks: false },
+    url: page, waitFor: 'typeof ptlRestoreSnapshot === "function"',
+    setup: 'window.__d = ' + J(data) + '; ptlRestoreSnapshot(window.__d);',
+    checks: [
+      { name: 'every value is identical',
+        expr: 'Object.keys(window.__d).filter(function(k){ return sessionStorage.getItem(k) !== window.__d[k]; }).join()', expect: '' },
+      { name: 'nothing is added or lost', expr: 'sessionStorage.length', expect: Object.keys(data).length }
+    ] };
+}
+
 var SCENARIOS = [
 
   /* ── Smoke: do the two big pages boot at all? ───────────────────────────
@@ -1208,16 +1254,22 @@ var SCENARIOS = [
       { name: 'the player army is identical', expr: 'sessionStorage.getItem("armies")', expect: JSON.stringify(DEFENDER_SESSION().armies) },
       { name: 'the enemy army is identical',  expr: 'sessionStorage.getItem("enemyArmies")', expect: JSON.stringify(DEFENDER_SESSION().enemyArmies) }
     ] },
-  { id: 's1-6-city-years-injection', title: 'A doctored lost-city or revolt year in a save cannot run code on the map', covers: ['AUDIT §1.6'],
-    session: { playerSide: 'greece', difficulty: 'normal', mapYear: 490, treasury: 100000, taxRate: 8, orbitAngle: 90, armies: [], enemyArmies: [],
-      lostCities: { Sparta: '<img src=x>' }, neutralCities: ['Thebes'], neutralCityYear: { Thebes: '<img src=y>' } },
+  LOAD_BAD_SAVE('s1-6-doctored-save-title', 'index.html', 'title screen'),
+  LOAD_BAD_SAVE('s1-6-doctored-save-map', 'ancient-map.html', 'map'),
+  LOAD_GOOD_SAVE('s1-6-normal-save-title', 'index.html', 'title screen'),
+  LOAD_GOOD_SAVE('s1-6-normal-save-map', 'ancient-map.html', 'map'),
+  { id: 's1-6-temple-id-in-button', title: 'A doctored temple id cannot run code from the Burn button', covers: ['AUDIT §1.6'],
+    session: { playerSide: 'greece', difficulty: 'normal', mapYear: 490, treasury: 100000, taxRate: 8, orbitAngle: 90,
+      temples: ["x');window.__PWNED=1;('", 't7'].map(function (tid) {
+        return { tid: tid, god: 'zeus', city: 'Athens', slot: 0, status: 'done', completeYear: 495, startYear: 496 }; }) },
     local: { seenMapBriefing: true, showCoachMarks: false },
-    url: 'ancient-map.html', waitFor: 'typeof window.onYearAdvance === "function" && document.querySelectorAll(".leaflet-marker-icon").length > 80',
-    setup: 'window.__s = {}; [].forEach.call(document.querySelectorAll(".leaflet-marker-icon"), function(e){ e.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));' +
-      '  ["x","y"].forEach(function(k){ if (document.querySelector("img[src=\'" + k + "\']")) window.__s[k] = 1; }); });',
+    url: 'ancient-map.html', waitFor: 'typeof window.onYearAdvance === "function" && typeof window.openTempleManager === "function"',
+    setup: 'window.openTempleManager("Athens"); window.__act = [].map.call(document.querySelectorAll(".tm-burn"), function(b){ return b.getAttribute("onclick"); });' +
+      'document.querySelector(".tm-burn").click();',
     checks: [
-      { name: 'lost-city year is inert', expr: 'window.__s.x || 0', expect: 0, known: 'AUDIT §1.6' },
-      { name: 'revolt year is inert',    expr: 'window.__s.y || 0', expect: 0, known: 'AUDIT §1.6' }
+      { name: 'clicking Burn runs nothing extra', expr: 'typeof window.__PWNED', expect: 'undefined' },
+      { name: 'an ordinary id is unchanged',      expr: 'window.__act[1]', expect: "window.templeBurnAction('t7')" },
+      { name: 'Burn still burns that temple',     expr: 'document.querySelectorAll(".tm-burn").length', expect: 1 }
     ] }
 ];
 
