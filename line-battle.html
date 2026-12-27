@@ -16462,8 +16462,6 @@ function showHUD(visible) {
 
 function updateHUD() {
   if (!battleStarted || battleOver) return;
-  var bAlive = soldiers.filter(function(s){return s.alive && s.team==='A';}).length;
-  var rAlive = soldiers.filter(function(s){return s.alive && s.team==='B';}).length;
 
   // Strength = sum of each unit's variant damage rating × its remaining health fraction.
   // Must match the rout check (line ~1478) so the side bars drop in lockstep with
