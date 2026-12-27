@@ -7763,7 +7763,10 @@ function troopIconSVG(sub, px) {
     var nativeCities = playerSide === 'greece' ? GREEK_NATIVE : PERSIAN_NATIVE;
     var allPlayerCityNames = nativeCities.concat(
       capturedCities.filter(function(n){ return nativeCities.indexOf(n) < 0; })
-    ).filter(function(n){ return neutralCities.indexOf(n) < 0; });
+    ).filter(function(n){
+      // Neutral (in revolt) and lost-to-the-enemy cities pay their old owner nothing.
+      return neutralCities.indexOf(n) < 0 && lostCitiesOnLoad.indexOf(n) < 0;
+    });
     var fx = getTechEffects(playerSide);
     var armoryCity = sessionStorage.getItem('armoryCity_' + playerSide) || null;
     var totalPop = 0, totalCities = 0, blacksmithCities = [], totalArms = 0;
@@ -7833,14 +7836,18 @@ function troopIconSVG(sub, px) {
     return s;
   }
   // Pro-rated salary of only the FLAGGED (unpaid) formations — the denominator
-  // for the desertion fraction.
-  function flaggedSalaryBill() {
+  // for the desertion fraction. This and the three helpers below default to the
+  // player's armies; advanceAiEconomy passes (enemyArmies, aiSide) so both sides
+  // run the same arrears model (AUDIT.md 2.2).
+  function flaggedSalaryBill(list, side) {
+    list = list || armies;
+    side = side || playerSide;
     var s = 0;
-    armies.forEach(function(a) {
+    list.forEach(function(a) {
       if (!a || !a.xp) return;
       Object.keys(a.xp).forEach(function(sub) {
         var st = UNIT_STATS[sub]; if (!st) return;
-        var maxHp = unitMaxHp(sub, playerSide) || 1;
+        var maxHp = unitMaxHp(sub, side) || 1;
         (a.xp[sub] || []).forEach(function(e) {
           if (!e.unpaid) return;
           var hpRem = (e.hpRem != null) ? e.hpRem : maxHp;
@@ -7855,10 +7862,13 @@ function troopIconSVG(sub, px) {
   // Drain fraction `f` of each FLAGGED formation's remaining soldiers (hpRem).
   // Formations reduced to 0 are removed; survivors keep their reduced strength
   // and remain replenishable. Returns total soldiers (hp) lost.
-  function applyDesertion(f) {
+  // `onRemove(i)` runs after an emptied army is spliced out of `list`, so a
+  // caller holding indices into it (aiState.strikeArmyIdx / raidArmyIdx) can fix them.
+  function applyDesertion(f, list, side, onRemove) {
     if (!(f > 0)) return 0;
+    list = list || armies;
     var lost = 0;
-    armies.forEach(function(a) {
+    list.forEach(function(a) {
       if (!a || !a.xp) return;
       Object.keys(a.xp).forEach(function(sub) {
         (a.xp[sub] || []).forEach(function(e) {
@@ -7871,15 +7881,15 @@ function troopIconSVG(sub, px) {
       });
     });
     // Remove formations reduced below one whole soldier; keep counts in sync.
-    armies.forEach(function(a) { pruneSubSoldierFormations(a, null); });
-    for (var i = armies.length - 1; i >= 0; i--) {
-      if (troopsTotal(armies[i].troops) === 0) armies.splice(i, 1);
+    list.forEach(function(a) { pruneSubSoldierFormations(a, null, side); });
+    for (var i = list.length - 1; i >= 0; i--) {
+      if (troopsTotal(list[i].troops) === 0) { list.splice(i, 1); if (onRemove) onRemove(i); }
     }
     return Math.round(lost);
   }
   // Flag / unflag every current formation as unpaid.
-  function setUnpaidFlag(val) {
-    armies.forEach(function(a) {
+  function setUnpaidFlag(val, list) {
+    (list || armies).forEach(function(a) {
       if (!a || !a.xp) return;
       Object.keys(a.xp).forEach(function(sub) {
         (a.xp[sub] || []).forEach(function(e) { e.unpaid = val ? true : false; });
@@ -7894,10 +7904,11 @@ function troopIconSVG(sub, px) {
   // ({melee:{died},archer:{died},cavalry:{died}}) is passed, each pruned
   // formation increments its class's died count so casualty reports stay
   // consistent. Returns total formations pruned.
-  function pruneSubSoldierFormations(army, casAccum) {
+  // Enemy armies carry `.faction`, not `.side`, so AI callers pass `ownerSide`.
+  function pruneSubSoldierFormations(army, casAccum, ownerSide) {
     if (!army || !army.xp) return 0;
     var pruned = 0;
-    var side = (army.side && army.side !== playerSide) ? army.side : playerSide;
+    var side = ownerSide || ((army.side && army.side !== playerSide) ? army.side : playerSide);
     Object.keys(army.xp).forEach(function(sub) {
       var st = UNIT_STATS[sub];
       var maxHp = unitMaxHp(sub, side) || 1;
@@ -8499,11 +8510,36 @@ function troopIconSVG(sub, px) {
     return { income:income, salary:salary, armsProduction:totalArmsProduction };
   }
 
-  function advanceAiEconomy() {
+  // The AI runs the player's unpaid-salary model step for step - see the numbered
+  // sequence in onYearAdvance. A negative aiTreasury IS the arrears; the one-year
+  // grace is the 'aiSalaryArrears' flag, the AI's counterpart of 'salaryArrears'.
+  // Everything that spends later in aiYearTick treats a negative treasury as
+  // "can afford nothing", so an indebted AI stops recruiting until it recovers.
+  function advanceAiEconomy(aiState) {
     var treasury = parseInt(sessionStorage.getItem('aiTreasury') || '50000', 10);
     var arms     = parseInt(sessionStorage.getItem('aiArms')     || '20000', 10);
-    var eco = getAiEconomyStats();
-    treasury = Math.max(0, treasury + eco.income - eco.salary);
+    var aiSide = getAiSide();
+    var eco    = getAiEconomyStats();
+    var prior  = treasury < 0 ? -treasury : 0;
+    var carry  = treasury > 0 ? treasury : 0;
+    // 2. Desertion - only if already flagged coming in and income can't clear it.
+    if (sessionStorage.getItem('aiSalaryArrears') === '1' && prior > 0) {
+      var bill = flaggedSalaryBill(enemyArmies, aiSide);
+      var f = bill > 0 ? Math.min(1, Math.max(0, prior - eco.income) / bill) : 0;
+      applyDesertion(f, enemyArmies, aiSide, function(i) {
+        ['strikeArmyIdx', 'raidArmyIdx'].forEach(function(k) {
+          if (aiState[k] === i) aiState[k] = -1;
+          else if (aiState[k] > i) aiState[k]--;
+        });
+      });
+    }
+    // 3-4. Prior arrears forgiven, flags cleared, income consumed once.
+    setUnpaidFlag(false, enemyArmies);
+    // 5. Salary is re-read so it is charged on the survivors only.
+    treasury = carry + Math.max(0, eco.income - prior) - getAiEconomyStats().salary;
+    // 6. New arrears re-flag the survivors and restart the grace year.
+    if (treasury < 0) { setUnpaidFlag(true, enemyArmies); sessionStorage.setItem('aiSalaryArrears', '1'); }
+    else sessionStorage.removeItem('aiSalaryArrears');
     arms     = arms + eco.armsProduction;
     sessionStorage.setItem('aiTreasury', treasury);
     sessionStorage.setItem('aiArms',     arms);
@@ -8849,16 +8885,26 @@ function troopIconSVG(sub, px) {
   }
 
   // ── AI mercenary hiring ─────────────────────────────────────────────────────
-  // Flat policy: every year, right after native recruitment, the AI folds
-  // affordable mercenaries from its own market (player-side troops, gated by the
-  // player's unlocks) into its existing field armies. No reserved budget — it
-  // spends free gold from aiTreasury at 5× goldCost per formation (0 pop / 0
-  // arms), cheapest-first, round-robined across armies so they don't all stack
-  // in one place. Mercenaries take the same 0.7× combat stats (stored hpCap is
-  // reduced here; the battle engine applies the rest by team). Runs BEFORE the
-  // temple-gift sweep, so it competes with tech for leftover gold.
-  //   TUNING: to keep mercs from crowding out AI tech, cap the spend, e.g. add
-  //   `var budget = Math.floor(aiTreasury * 0.25);` and stop buying once spent.
+  // Runs every year right after native recruitment, folding mercenaries from the
+  // AI's own market (player-side troops, gated by the player's unlocks) into its
+  // field armies, round-robined so they don't all stack in one place. They cost
+  // 5x goldCost (0 pop / 0 arms) and fight at MERC_MUL, so the policy is:
+  //   1. ELITE  - a merc that, even at MERC_MUL, beats the AI's best unlocked
+  //      native unit of the same class: always buy, strongest first, limited
+  //      only by gold and market stock.
+  //   2. FILLER - comparable or worse than a native: never buy while the AI has
+  //      arms. Once its stockpile can't equip even its cheapest unlocked native,
+  //      buy strongest first until mercenaries draw AI_MERC_SALARY_SHARE of the
+  //      whole army's salary. Elites count toward that share but are never
+  //      blocked by it.
+  // Runs BEFORE the temple-gift sweep, so it has first claim on leftover gold.
+  var AI_MERC_SALARY_SHARE = 0.5;
+  // One number for how much fight a formation has: health stretched by armor,
+  // times damage. `mul` is MERC_MUL for a hired unit, 1 for a native.
+  function unitFightValue(sub, mul) {
+    var st = UNIT_STATS[sub];
+    return (st.hp * mul) * (st.dmg * mul) / (1 - st.armor * mul);
+  }
   function aiHireMercenaries(aiState) {
     var market = getAiMercMarket();
     if (!market || !Object.keys(market).length) return;
@@ -8871,26 +8917,60 @@ function troopIconSVG(sub, px) {
     if (!hosts.length) return;   // nowhere to place them this year — they expire
 
     var aiTreasury = parseInt(sessionStorage.getItem('aiTreasury') || '0', 10);
+    var aiArms     = parseInt(sessionStorage.getItem('aiArms')     || '0', 10);
     var aiSide = aiNativeSide();
     function cost(sub) { return UNIT_STATS[sub].goldCost * 5; }
-    function nextPick() {                       // cheapest affordable available type
-      var best = null, bestGold = Infinity;
-      Object.keys(market).forEach(function(sub) {
-        if ((market[sub] || 0) <= 0) return;
-        var c = cost(sub);
-        if (c <= aiTreasury && c < bestGold) { best = sub; bestGold = c; }
+
+    // Best native value per class, and the cheapest native to arm.
+    var bestNative = {}, minArms = Infinity;
+    mercCandidateListFor(aiSide).forEach(function(sub) {   // = natives aiSide has unlocked
+      var st = UNIT_STATS[sub];
+      bestNative[st.class] = Math.max(bestNative[st.class] || 0, unitFightValue(sub, 1));
+      minArms = Math.min(minArms, st.armsCost);
+    });
+    function isElite(sub) { return unitFightValue(sub, MERC_MUL) > (bestNative[UNIT_STATS[sub].class] || 0); }
+
+    // Current salary bill, and the mercenary part of it.
+    var totalSalary = 0, mercSalary = 0;
+    enemyArmies.forEach(function(a) {
+      Object.keys((a && a.xp) || {}).forEach(function(sub) {
+        var st = UNIT_STATS[sub]; if (!st) return;
+        var maxHp = unitMaxHp(sub, aiSide) || 1;
+        (a.xp[sub] || []).forEach(function(e) {
+          var pay = st.goldCost * ((e.hpRem != null ? e.hpRem : maxHp) / maxHp);
+          totalSalary += pay;
+          if (isMercFor(sub, aiSide)) mercSalary += pay;
+        });
       });
-      return best;
+    });
+
+    var hostPtr = 0, bought = 0;
+    function buyStrongest(allowed) {            // strongest affordable allowed type, until none is left
+      for (;;) {
+        var best = null, bestVal = -1;
+        Object.keys(market).forEach(function(sub) {
+          if (!UNIT_STATS[sub] || (market[sub] || 0) <= 0 || cost(sub) > aiTreasury || !allowed(sub)) return;
+          var v = unitFightValue(sub, MERC_MUL);
+          if (v > bestVal) { best = sub; bestVal = v; }
+        });
+        if (!best) return;
+        var host = hosts[hostPtr % hosts.length]; hostPtr++;
+        host.troops = host.troops || {}; host.xp = host.xp || {};
+        host.troops[best] = (host.troops[best] || 0) + 1;
+        host.xp[best]     = (host.xp[best] || []).concat(makeXpArr(1, unitMaxHp(best, aiSide)));
+        aiTreasury  -= cost(best);
+        totalSalary += UNIT_STATS[best].goldCost;
+        mercSalary  += UNIT_STATS[best].goldCost;
+        market[best] -= 1; if (market[best] <= 0) delete market[best];
+        bought++;
+      }
     }
-    var hostPtr = 0, bought = 0, sub;
-    while ((sub = nextPick()) !== null) {
-      var host = hosts[hostPtr % hosts.length]; hostPtr++;
-      host.troops = host.troops || {}; host.xp = host.xp || {};
-      host.troops[sub] = (host.troops[sub] || 0) + 1;
-      host.xp[sub]     = (host.xp[sub] || []).concat(makeXpArr(1, unitMaxHp(sub, aiSide)));
-      aiTreasury -= cost(sub);
-      market[sub] -= 1; if (market[sub] <= 0) delete market[sub];
-      bought++;
+    buyStrongest(isElite);
+    if (aiArms < minArms) {
+      buyStrongest(function(sub) {
+        var pay = UNIT_STATS[sub].goldCost;
+        return !isElite(sub) && mercSalary + pay <= AI_MERC_SALARY_SHARE * (totalSalary + pay);
+      });
     }
     if (bought > 0) {
       sessionStorage.setItem('aiTreasury', aiTreasury);
@@ -10435,7 +10515,7 @@ function troopIconSVG(sub, px) {
   function aiYearTick() {
     var aiState = loadAiState();
     aiUpdateMomentum(aiState);
-    advanceAiEconomy();        // update aiTreasury and aiArms before recruiting
+    advanceAiEconomy(aiState); // update aiTreasury and aiArms before recruiting
     aiReplenishArmies();       // top up damaged armies before new recruitment
     aiRaiseArmies(aiState);
     aiHireMercenaries(aiState);   // fold affordable mercs into AI armies (before temple gifts)
@@ -12087,6 +12167,7 @@ function troopIconSVG(sub, px) {
     // capturedCities and neutralCities, none of which anything between here
     // and its old position touches, so moving it up changes growth itself
     // not at all - only the population the player's income is drawn from.
+    // (lostCitiesOnLoad, read below since 1.2, is not written before then either.)
     // Population growth — applied via cityPopReductions (negative = growth).
     // Player cities grow at the player's tax rate; enemy cities grow at the AI's.
     var bRatePlayer = calcBirthRate(taxRate,     playerSide)  / 100;
@@ -12097,6 +12178,14 @@ function troopIconSVG(sub, px) {
       capturedCities.filter(function(n){ return nativeCities.indexOf(n) < 0; })
     );
     var enemyCityNames = enemyNativeG.filter(function(n){ return capturedCities.indexOf(n) < 0; });
+    // Cities the player has lost grow under their new owner: at the enemy's
+    // rate, and outside the player's reported growth (AUDIT.md 1.2).
+    if (lostCitiesOnLoad.length) {
+      playerCityNames = playerCityNames.filter(function(n){ return lostCitiesOnLoad.indexOf(n) < 0; });
+      nativeCities.forEach(function(n){
+        if (lostCitiesOnLoad.indexOf(n) >= 0 && enemyCityNames.indexOf(n) < 0) enemyCityNames.push(n);
+      });
+    }
     // Neutral (in-revolt) cities are inert — no population growth for either side.
     if (neutralCities.length) {
       playerCityNames = playerCityNames.filter(function(n){ return neutralCities.indexOf(n) < 0; });

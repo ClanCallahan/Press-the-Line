@@ -127,9 +127,10 @@ and the `ptl*` save engine. **Not** global, and therefore not directly testable:
 
 Map-layer checks must therefore assert on **observable effects** — the DOM
 (the `TIP()` helper matches Leaflet tooltip text), `sessionStorage`, and the
-global save engine. This is the harness's main blind spot, and the reason the
-economy findings (`AUDIT.md` §1.2, §2.2, §2.12) have no scenario yet: the
-functions they concern cannot be called from outside the closure.
+global save engine. This is the harness's main blind spot. The year tick is the way
+round it: `window.onYearAdvance()` and `window.lastYearReport` **are** global, so a
+scenario can seed an economy, run a year, and assert on what was saved. The
+`s1-2-*`, `s2-2-*` and `s2-3-*` scenarios do exactly that.
 
 ## Files
 
