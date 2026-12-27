@@ -8465,9 +8465,19 @@ function troopIconSVG(sub, px) {
   // ── AI economy ────────────────────────────────────────────────────────────
   var AI_TAX_RATE = 10; // fixed enemy tax rate %
 
-  function getAiEconomyStats() {
+  // Every city the AI holds: its natives the player has not captured, plus the
+  // cities it has taken (lostCitiesOnLoad), minus any in revolt - a neutral city
+  // belongs to nobody. The AI's income and its temple building both read this
+  // list (AUDIT.md 2.21, 2.22).
+  function aiOwnedCities() {
     var enemyNative = ENEMY_FACTION === 'P' ? PERSIAN_NATIVE : GREEK_NATIVE;
-    var enemyCities = enemyNative.filter(function(n){ return capturedCities.indexOf(n) < 0 && neutralCities.indexOf(n) < 0; });
+    var held = enemyNative.filter(function(n){ return capturedCities.indexOf(n) < 0; });
+    lostCitiesOnLoad.forEach(function(n){ if (held.indexOf(n) < 0) held.push(n); });
+    return held.filter(function(n){ return neutralCities.indexOf(n) < 0; });
+  }
+
+  function getAiEconomyStats() {
+    var enemyCities = aiOwnedCities();
     var aiSide = getAiSide();
     var aiFx = getTechEffects(aiSide);
     var totalPop = 0, totalArmsProduction = 0;
@@ -12018,11 +12028,7 @@ function troopIconSVG(sub, px) {
   // ── AI temple building (replaces the old annual-gift model) ───────────────
   var AI_TEMPLE_RESERVE = 30000;   // gold kept back for armies
   function aiOwnedCitiesWithSlot() {
-    var aiSide = getAiSide();
-    var aiNative = aiSide === 'greece' ? GREEK_NATIVE : PERSIAN_NATIVE;
-    var list = aiNative.filter(function(n){
-      if (neutralCities.indexOf(n) >= 0) return false;       // in revolt
-      if (lostCitiesOnLoad.indexOf(n) >= 0) return false;    // lost to player
+    var list = aiOwnedCities().filter(function(n){
       return templesInCity(n).length < MAX_TEMPLES_PER_CITY;
     });
     list.sort(function(a,b){ return (CITY_POPS[b]||0) - (CITY_POPS[a]||0); });

@@ -130,7 +130,7 @@ Map-layer checks must therefore assert on **observable effects** — the DOM
 global save engine. This is the harness's main blind spot. The year tick is the way
 round it: `window.onYearAdvance()` and `window.lastYearReport` **are** global, so a
 scenario can seed an economy, run a year, and assert on what was saved. The
-`s1-2-*`, `s2-2-*` and `s2-3-*` scenarios do exactly that.
+`s1-2-*`, `s2-2-*`, `s2-3-*`, `s2-21-*` and `s2-22-*` scenarios do exactly that.
 
 ## Files
 

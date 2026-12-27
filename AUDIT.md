@@ -1057,7 +1057,12 @@ and finds `document.getElementById('btn-follow-gen')` **null** while
 the button reports NOW FIXED.
 
 ### 2.21 The AI may build temples in cities the player has captured
-**READ ONLY, not measured (2026-12-26). New.** `ancient-map.html`
+**FIXED 2026-12-26 (phase 3, city ownership), at the owner's direction.** Reproduced
+first: an AI with gold built two temples each in Memphis, Zariaspa and Sais, all held
+by the player. The list now comes from `aiOwnedCities()`, shared with §2.22: natives the
+player has not captured, plus cities the AI has taken, minus any in revolt. So the AI
+may also build in a city it has captured. Guarded by `s2-21-no-temples-in-lost-natives`.
+Original entry: `ancient-map.html`
 Anchor: `function aiOwnedCitiesWithSlot()` (**1 match**)
 
 The list starts from the AI's native cities and drops `lostCitiesOnLoad` under the
@@ -1066,12 +1071,31 @@ drops `capturedCities`, so an AI native the player has taken stays eligible.
 *Fix shape:* filter `capturedCities` instead. Reproduce first.
 
 ### 2.22 A city the AI captures pays nobody
-**READ ONLY, owner decision needed (2026-12-26). New.** `ancient-map.html`
+**FIXED for gold and arms 2026-12-26 (phase 3, city ownership).** Owner decision: a
+captured city pays the AI, and a neutral city pays neither side. `getAiEconomyStats` reads
+`aiOwnedCities()`. Guarded by `s2-22-captured-city-pays-ai` and
+`s2-22-neutral-city-pays-nobody`. **Still open, owner decision needed:** `aiRaiseArmies`
+keeps its own native-only list, so the AI raises no troops in captured cities, and that
+list has no neutral filter, so it may raise them in cities that are in revolt (read
+only, not measured). Original entry: `ancient-map.html`
 Anchor: `function getAiEconomyStats()` (**1 match**)
 
 `getAiEconomyStats` and `aiRaiseArmies` walk only the AI's *native* cities, so a
 city taken from the player yields the AI no gold, arms or recruits. Before §1.2 it
 kept paying the player; now it pays no one. Counting it would strengthen the AI.
+
+### 2.23 A captured city that rebels cannot be retaken
+**CONFIRMED, MEASURED 2026-12-26. New, not fixed.** `ancient-map.html`
+Anchor: `if (battleResult === 'win' && attackedCity && capturedCities.indexOf(attackedCity) < 0)` (**1 match**)
+
+`rollUprisings` adds a city to `neutralCities` but leaves it in `capturedCities`. The
+capture block runs only for a city *not* in `capturedCities`, so winning the battle to
+retake it is skipped whole: no capture, no conquest choice, and it stays in revolt.
+Measured by loading the map with a win recorded at Thebes: with Thebes in both lists it
+is still neutral afterwards; with Thebes only in `neutralCities` it is captured. Only
+Persian-held cities rise, so this affects a Persian player.
+*Fix shape:* drop the city from `capturedCities` when it rises, or let the capture block
+accept a city that is neutral.
 
 
 ## 3. S3 — fragile
@@ -2471,6 +2495,8 @@ running it:
 - **Escaping batch** — §3.5 (the battle layer has no escaping helper) and §3.10.
 - **Balance batch** — §2.13 (capital garrisons). Touches both files, since
   `MAP_TROOP_COUNTS` is a mirror.
+- **DONE 2026-12-26 — City ownership** — §2.21 (AI temples), §2.22 (captured-city
+  income). §2.23 was found on the way and is open.
 - **DONE 2026-12-26 — Cheap wins** — §5.5 (delete two lines), §4.6 (two characters).
 
 **Not an audit axis: faction symmetry.** The Persian-side asymmetries (§2.11,

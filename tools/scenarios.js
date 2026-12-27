@@ -62,7 +62,7 @@ var RAW_SESSION_KEYS = [
   'salaryArrears', 'aiSalaryArrears', 'armyUidSeq', 'formationIdCounter', 'aiTreasury', 'aiArms',
   'attackingCity', 'attackingArmyIdx', 'conqueredCityPop',
   'lastBattleResult', 'conquestAction', 'conquestNewName', 'conquestHistory',
-  'replenishCityOverride', 'enemyTroopsKilled', 'neutralCityYear',
+  'replenishCityOverride', 'enemyTroopsKilled',
   'orbitAngle', 'gameEndedOutcome'
 ];
 
@@ -86,6 +86,40 @@ var LOST_CITY_SETUP =
   + 'window.__lc = { pop: r.totalPop, income: r.incomeGold, arms: r.incomeArms, growth: r.popGrowth,'
   + '  panel: +document.getElementById("emp-total-pop").textContent.replace(/[^0-9]/g, ""),'
   + '  red: JSON.parse(sessionStorage.getItem("cityPopReductions")) };';
+
+/* AUDIT 2.21 / 2.22. The player (Greece) holds every Persian native in the
+   first two, so Miletus is the only city the AI could be paid by. Math.random
+   is pinned so no city can rise up during the tick. */
+var ALL_PERSIAN = ['Persepolis','Susa','Babylon','Nineveh','Sardis','Pasargadae','Ecbatana',
+  'Gordion','Ancyra','Tarsus','Antioch','Damascus','Tyre','Sidon','Gaza',
+  'Memphis','Harran','Ctesiphon','Abdera','Byzantium','Aenus','Perinthos','Abydos','Sinope','Perge','Kelainai',
+  'Komana','Mazaka','Trapezous','Thospia','Thapsacus','Melitene','Halab','Mardin',
+  'Arbela','Gazaka','Ragai','Sameria','Hierosolyma','Pelousion','Sais','Ammonion','Kyrene','Barke','Tema','Doumaitha',
+  'Gabai','Hormozeia','Hekatompylos','Zadrakarta','Karmana','Poura','Phrada','Bam',
+  'Rambakia','Pattala','Sindomana','Taxila','Peukela','Ortospana','Kapisa',
+  'Arakhotoi','Artakoana','Sousia','Margos','Drapsaka','Zariaspa','Nautaka','Marakanda','Kyroupolis',
+  'Orkhoe','Elath','Me-Turan','Yasatis',
+  'Xanthos','Cyzicus','Pelopia','Rhodes','Troy','Assos'];
+function OWNERSHIP_SCENARIO(id, title, covers, extra, checks) {
+  var session = { playerSide: 'greece', difficulty: 'normal', mapYear: 490, treasury: 100000, taxRate: 8,
+                  aiTreasury: 0, aiArms: 0, cityPopReductions: { Miletus: -100000000 },
+                  enemyArmies: [{ cityName: 'Miletus', lat: 37.53, lon: 27.28, faction: 'P', role: 'garrison',
+                                  troops: { saparabara: 1 }, xp: { saparabara: XP(1, 500, 500) } }] };
+  Object.keys(extra).forEach(function (k) { session[k] = extra[k]; });
+  return {
+    id: id, title: title, covers: covers, session: session,
+    url: 'ancient-map.html',
+    waitFor: 'typeof map !== "undefined" && typeof window.onYearAdvance === "function"',
+    setup:
+      'var _r = Math.random; Math.random = function(){ return 0.999; };'
+      + 'try { window.onYearAdvance(); } finally { Math.random = _r; }'
+      + 'if (window.isTimeRunning && window.isTimeRunning()) window.toggleTime();'
+      + 'window.__ow = { gold: +sessionStorage.getItem("aiTreasury"), arms: +sessionStorage.getItem("aiArms"),'
+      + '  pop: window.lastYearReport.totalPop,'
+      + '  temples: JSON.parse(sessionStorage.getItem("temples") || "[]").map(function(t){ return t.city; }) };',
+    checks: checks
+  };
+}
 
 /* See the comment above the first s2-3 scenario for the fixture. */
 function MERC_SCENARIO(id, title, aiArms, mithraTemples, checks) {
@@ -815,7 +849,30 @@ var SCENARIOS = [
   MERC_SCENARIO('s2-3-mercs-best-uncapped',
     'Mercenaries better than any native are bought with arms in store and past the cap', 1000000, 2,
     [ { name: 'all fifteen hired',              expr: 'JSON.stringify(window.__mc)', expect: '{"scytheChariot":15}' },
-      { name: 'the market is emptied',          expr: 'JSON.stringify(window.__mk)', expect: '{}' } ])
+      { name: 'the market is emptied',          expr: 'JSON.stringify(window.__mk)', expect: '{}' } ]),
+
+  /* ── AUDIT §2.21 / §2.22 — the AI earns from, and builds in, what it owns ── */
+  OWNERSHIP_SCENARIO('s2-22-captured-city-pays-ai',
+    'A city the AI has taken pays the AI, and the AI may build there', ['AUDIT §2.22'],
+    { capturedCities: ALL_PERSIAN, lostCities: { Miletus: 491 } },
+    [ { name: 'the AI collects its gold',       expr: 'window.__ow.gold > 20000000', expect: true },
+      { name: 'the AI collects its arms',       expr: 'window.__ow.arms > 500000', expect: true },
+      { name: 'the player does not count it',   expr: 'window.__ow.pop > 0 && window.__ow.pop < 50000000', expect: true },
+      { name: 'both new temples stand in it',   expr: 'window.__ow.temples.join(",")', expect: 'Miletus,Miletus' } ]),
+  OWNERSHIP_SCENARIO('s2-22-neutral-city-pays-nobody',
+    'The same city in revolt pays neither side', ['AUDIT §2.22'],
+    { capturedCities: ALL_PERSIAN, lostCities: { Miletus: 491 }, neutralCities: ['Miletus'], neutralCityYear: { Miletus: 491 } },
+    [ { name: 'the AI collects no gold',        expr: 'window.__ow.gold <= 0', expect: true },
+      { name: 'the AI collects no arms',        expr: 'window.__ow.arms', expect: 0 },
+      { name: 'the player does not count it',   expr: 'window.__ow.pop > 0 && window.__ow.pop < 50000000', expect: true },
+      { name: 'the AI builds nothing',          expr: 'window.__ow.temples.length', expect: 0 } ]),
+  /* Everything but Troy and Assos is the player's, so the AI has gold to build
+     and only those two places (four slots) it may build in. */
+  OWNERSHIP_SCENARIO('s2-21-no-temples-in-lost-natives',
+    'The AI builds temples only in cities it still holds', ['AUDIT §2.21'],
+    { capturedCities: ALL_PERSIAN.filter(function (n) { return n !== 'Troy' && n !== 'Assos'; }), aiTreasury: 50000000 },
+    [ { name: 'it did build',                   expr: 'window.__ow.temples.length > 0', expect: true },
+      { name: 'never in a city the player took', expr: 'window.__ow.temples.filter(function(c){ return c !== "Troy" && c !== "Assos"; }).join(",")', expect: '' } ])
 ];
 
 if (typeof window !== 'undefined') { window.SCENARIOS = SCENARIOS; window.RAW_SESSION_KEYS = RAW_SESSION_KEYS; }
