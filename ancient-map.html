@@ -11543,6 +11543,9 @@ function troopIconSVG(sub, px) {
   (function() {
     try { templeList = JSON.parse(sessionStorage.getItem('temples') || '[]') || []; } catch(e) { templeList = []; }
     if (!Array.isArray(templeList)) templeList = [];
+    // The id goes inside a quoted onclick argument (Burn / Convert), where a quote in a
+    // doctored save would run as code. Real ids are 't' plus a number.
+    templeList.forEach(function(t) { if (t) t.tid = String(t.tid || '').replace(/\W/g, ''); });
     try {
       var u = JSON.parse(sessionStorage.getItem('templeUnlocked') || '{}') || {};
       templeUnlocked.greece = u.greece || {};
@@ -15033,10 +15036,21 @@ function ptlCampaignSnapshot() {
   } catch (e) {}
   return data;
 }
+// (SHARED - keep identical in ancient-map.html and index.html.) A save file can come
+// from anyone, and its values end up in map and battle HTML. No real value contains
+// < or >, so strip both from every value as a save loads: without them no tag can
+// form, whichever field it hides in. JSON can also spell them \u003c, so a value with
+// a \u escape is decoded first. Anything else is returned exactly as saved.
+function ptlCleanSaveValue(v) {
+  v = String(v);
+  if (!/[<>]|\\u/i.test(v)) return v;
+  try { v = JSON.stringify(JSON.parse(v)); } catch (e) { /* plain text, not JSON */ }
+  return v.replace(/[<>]/g, '');
+}
 function ptlRestoreSnapshot(data) {
   try {
     sessionStorage.clear();
-    Object.keys(data || {}).forEach(function(k) { sessionStorage.setItem(k, data[k]); });
+    Object.keys(data || {}).forEach(function(k) { sessionStorage.setItem(k, ptlCleanSaveValue(data[k])); });
   } catch (e) {}
 }
 function ptlReadSave(id) {

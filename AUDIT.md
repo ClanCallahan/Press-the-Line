@@ -292,18 +292,22 @@ parse: counts and formation health become numbers, and text loses `<`, `>` and `
 writes back only when something changed. Guarded by `s1-5-army-records-cleaned` and a
 control, `s1-5-ordinary-armies-untouched`.
 
-### 1.6 The lost-city and revolt years do the same
-**CONFIRMED 2026-12-27, reproduced in a browser. OPEN.** `ancient-map.html`
+### 1.6 Any other value in an imported save could do the same
+**FIXED 2026-12-27, after being reproduced in a browser.** `ancient-map.html` / `index.html`
+Anchor: `function ptlCleanSaveValue(v)` (one copy per file, kept identical)
 
-`lostCities[name]` and `neutralCityYear[name]` hold a year, but a string is written into
-the city popup unescaped (`_fellYear`, `_revYear`). Found by probing eight cases after
-§1.5; `mapYear`, `treasury`, `temples`, `cityPopReductions`, `mercMarket` and a quote in an
-army's `cityName` did not fire when every map marker was clicked. That is not proof they
-are safe in every panel.
+After §1.5, probing other fields found the years in `lostCities` and `neutralCityYear`
+reaching the city popup unescaped. Rather than chase fields one by one,
+`ptlRestoreSnapshot`, the only way a save becomes a live campaign, now passes every value
+through `ptlCleanSaveValue`, which strips `<` and `>` and decodes `\u003c` spellings
+first. A value with none of those is returned untouched, so ordinary saves load byte for
+byte.
 
-*Fix shape:* clean every value once, in `ptlRestoreSnapshot` (both copies), rather than
-field by field: re-serialise the JSON, so an escaped `<` cannot hide, then strip `<`
-and `>`. Tracked by the `known` checks in `s1-6-city-years-injection`.
+Stripping tags does not cover a **quote** in a value placed inside an `onclick`. The one
+such value found was a temple's `tid` (Burn / Convert), which ran on click; it is reduced
+to letters and digits where `temples` is parsed. City names there were already escaped,
+and unit types are looked up in `UNIT_STATS` first. Any new `onclick` built from saved
+text needs the same care. Guarded by the five `s1-6-*` scenarios, two of them controls.
 
 ## 2. S2 — silently wrong
 

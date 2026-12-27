@@ -649,6 +649,7 @@ Change one, change the other:
   (`line-battle.html` ~l.1529).
 - The effect-icon system — ported verbatim into `ancient-map.html` ~l.13742.
 - `ptlGet` / `ptlSet` / `ptlSeen` / `ptlMarkSeen` in both large files.
+- `ptlCleanSaveValue` — `ancient-map.html` and `index.html`, identical.
 - **`window.tutHand`** — the animated guide-hand overlay, "identical to the map
   copy minus the Leaflet resolver" (`line-battle.html` ~l.16570).
 - **The tutorial modal shell** — `_btutShowModal` "mirrors the map modal", and
@@ -976,7 +977,8 @@ S1 status:
    for the crossing that must **still** fire.
 5. ~~Script injection through army records in a save~~ — **fixed 2026-12-27** (§1.5).
    `loadArmyRecords` cleans both arrays at the parse; load them no other way.
-6. **Open:** the years in `lostCities` and `neutralCityYear` have the same hole (§1.6).
+6. ~~Script injection through any other saved value~~ — **fixed 2026-12-27** (§1.6).
+   `ptlRestoreSnapshot` cleans every value with `ptlCleanSaveValue`, in both copies.
 
 The AI economy is settled and **fixed 2026-12-26**: the AI runs the player's **full
 arrears-and-desertion model** (§2.2, `aiSalaryArrears`; a negative `aiTreasury` is
