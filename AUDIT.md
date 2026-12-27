@@ -281,18 +281,29 @@ latch's reset arm (`else if (!nearTop) crossedTop = false;`) is untouched by the
 fix and was observed resetting inside the 268.9 trace, but the full
 suppress-then-fire-again cycle was not driven end to end.
 
-### 1.5 A unit count in an imported save runs as code on the map
+### 1.5 A doctored army record in an imported save runs as code on the map
+**FIXED 2026-12-27, after being reproduced in a browser.** `ancient-map.html`
+Anchor: `function loadArmyRecords(key)`
+
+The same class as §1.3, through `armies` and `enemyArmies`. Unit counts were written
+straight into marker and popup HTML, and so was `moveDestName`, so cleaning the counts
+alone would have left it open. `loadArmyRecords` now cleans the whole record at the
+parse: counts and formation health become numbers, and text loses `<`, `>` and `"`. It
+writes back only when something changed. Guarded by `s1-5-army-records-cleaned` and a
+control, `s1-5-ordinary-armies-untouched`.
+
+### 1.6 The lost-city and revolt years do the same
 **CONFIRMED 2026-12-27, reproduced in a browser. OPEN.** `ancient-map.html`
 
-The same class as §1.3, through a different field. `armies[].troops` and
-`enemyArmies[].troops` hold numbers, but nothing checks that on load, and the map
-writes them straight into marker and popup HTML. A save whose count is an `<img onerror>`
-string runs it when the map draws the army. It needs the player to import a doctored
-file. The battle page's copy of the hole was closed under §3.5.
+`lostCities[name]` and `neutralCityYear[name]` hold a year, but a string is written into
+the city popup unescaped (`_fellYear`, `_revYear`). Found by probing eight cases after
+§1.5; `mapYear`, `treasury`, `temples`, `cityPopReductions`, `mercMarket` and a quote in an
+army's `cityName` did not fire when every map marker was clicked. That is not proof they
+are safe in every panel.
 
-*Fix shape:* force the counts to whole numbers where the two arrays are parsed, the way
-§1.3 cleans `erasedCities` at its parse, rather than escaping every use. Tracked by the
-`known` check in `s1-5-army-count-injection`.
+*Fix shape:* clean every value once, in `ptlRestoreSnapshot` (both copies), rather than
+field by field: re-serialise the JSON, so an escaped `<` cannot hide, then strip `<`
+and `>`. Tracked by the `known` checks in `s1-6-city-years-injection`.
 
 ## 2. S2 — silently wrong
 
@@ -1216,7 +1227,7 @@ added to the other two and missed here survives into the next battle.
 **FIXED 2026-12-27.** `esc()` added (it escapes double quotes too) and used where a unit
 count, unit name or tech name reaches HTML; the other panels write only constants and
 formatted numbers. It was reachable: a unit count from a save ran as code in the troop
-selector. Guarded by `s3-5-battle-text-escaped`. See §1.5 for the map. Original entry:
+selector. Guarded by `s3-5-battle-text-escaped`. See §1.5 and §1.6 for the map. Original entry:
 
 **CONFIRMED.** `line-battle.html`
 Check: `grep -cE 'function esc\(|escapeHtml' line-battle.html` → **0**

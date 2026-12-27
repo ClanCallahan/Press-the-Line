@@ -1185,12 +1185,41 @@ var SCENARIOS = [
       { name: 'the enslaved city is unchanged',           expr: 'window.__p0["Gordion"]', expect: 30000 },
       { name: 'an untouched enemy city is unchanged',     expr: 'window.__p0["Damascus"]', expect: 237456 }
     ] },
-  { id: 's1-5-army-count-injection', title: 'A unit count in a loaded save cannot run as code on the map', covers: ['AUDIT §1.5'],
-    session: { playerSide: 'greece', difficulty: 'normal', mapYear: 490, treasury: 100000, taxRate: 8, orbitAngle: 90, enemyArmies: [],
-      armies: [{ cityName: 'Athens', lat: 38, lon: 23.73, uid: 1, xp: {}, troops: { hoplite: '<img src=x onerror="window.__PWNED=1">' } }] },
+  { id: 's1-5-army-records-cleaned', title: 'A doctored army record in a loaded save cannot run code on the map', covers: ['AUDIT §1.5'],
+    session: { playerSide: 'greece', difficulty: 'normal', mapYear: 490, treasury: 100000, taxRate: 8, orbitAngle: 90,
+      armies: [{ cityName: 'Athens', lat: 38, lon: 23.73, uid: 1, xp: { hoplite: XP(2, 600, 600) }, troops: { hoplite: '<img src=x onerror="window.__PWNED=1">' } }],
+      enemyArmies: [{ cityName: 'Sardis', lat: 38.49, lon: 28.04, faction: 'P', role: 'garrison', xp: {}, troops: { saparabara: 7, immortals: '3' },
+                      moveAction: 'move', movePath: null, moveDestName: '<img src=x onerror="window.__PWNED=1">' }] },
     local: { seenMapBriefing: true, showCoachMarks: false },
     url: 'ancient-map.html', waitFor: 'typeof window.onYearAdvance === "function" && document.querySelectorAll(".leaflet-marker-icon").length > 80',
-    checks: [ { name: 'no image injected', expr: 'document.querySelectorAll("img[src=\'x\']").length', expect: 0, known: 'AUDIT §1.5' } ] }
+    setup: '[].forEach.call(document.querySelectorAll(".leaflet-marker-icon"), function(e){ e.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true })); });' +
+      'window.__pop = [].map.call(document.querySelectorAll(".leaflet-popup"), function(p){ return p.innerHTML; }).join("");',
+    checks: [
+      { name: 'no image injected',               expr: 'document.querySelectorAll("img[src=\'x\']").length + (/<img src="?x/.test(window.__pop) ? 1 : 0)', expect: 0 },
+      { name: 'nothing ran',                     expr: 'typeof window.__PWNED', expect: 'undefined' },
+      { name: 'the bad count becomes zero',      expr: 'JSON.parse(sessionStorage.getItem("armies"))[0].troops.hoplite', expect: 0 },
+      { name: 'good counts are kept',            expr: 'JSON.stringify(' + EA + '[0].troops)', expect: '{"saparabara":7,"immortals":3}' },
+      { name: 'the next save would be clean',    expr: '/[<>]/.test(JSON.stringify(ptlCampaignSnapshot()))', expect: false }
+    ] },
+  { id: 's1-5-ordinary-armies-untouched', title: 'Control: ordinary army records load exactly as saved', covers: ['AUDIT §1.5'],
+    session: DEFENDER_SESSION({ orbitAngle: 90 }), local: { seenMapBriefing: true, showCoachMarks: false },
+    url: 'ancient-map.html', waitFor: 'typeof window.onYearAdvance === "function"',
+    checks: [
+      { name: 'the player army is identical', expr: 'sessionStorage.getItem("armies")', expect: JSON.stringify(DEFENDER_SESSION().armies) },
+      { name: 'the enemy army is identical',  expr: 'sessionStorage.getItem("enemyArmies")', expect: JSON.stringify(DEFENDER_SESSION().enemyArmies) }
+    ] },
+  { id: 's1-6-city-years-injection', title: 'A doctored lost-city or revolt year in a save cannot run code on the map', covers: ['AUDIT §1.6'],
+    session: { playerSide: 'greece', difficulty: 'normal', mapYear: 490, treasury: 100000, taxRate: 8, orbitAngle: 90, armies: [], enemyArmies: [],
+      lostCities: { Sparta: '<img src=x>' }, neutralCities: ['Thebes'], neutralCityYear: { Thebes: '<img src=y>' } },
+    local: { seenMapBriefing: true, showCoachMarks: false },
+    url: 'ancient-map.html', waitFor: 'typeof window.onYearAdvance === "function" && document.querySelectorAll(".leaflet-marker-icon").length > 80',
+    setup: 'window.__s = {}; [].forEach.call(document.querySelectorAll(".leaflet-marker-icon"), function(e){ e.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));' +
+      '  ["x","y"].forEach(function(k){ if (document.querySelector("img[src=\'" + k + "\']")) window.__s[k] = 1; }); });',
+    checks: [
+      { name: 'lost-city year is inert', expr: 'window.__s.x || 0', expect: 0, known: 'AUDIT §1.6' },
+      { name: 'revolt year is inert',    expr: 'window.__s.y || 0', expect: 0, known: 'AUDIT §1.6' }
+    ] }
 ];
+
 
 if (typeof window !== 'undefined') { window.SCENARIOS = SCENARIOS; window.RAW_SESSION_KEYS = RAW_SESSION_KEYS; }
