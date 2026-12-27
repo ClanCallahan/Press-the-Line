@@ -162,6 +162,60 @@ function MERC_SCENARIO(id, title, aiArms, mithraTemples, checks) {
 }
 
 
+/* §2.13. Deploys a real battle at a capital and counts what reaches the field.
+   The page is stepped by hand so a hidden tab cannot stall the spawn queue. */
+function CAPITAL_FIELD(id, mapType, city, side, sub) {
+  var army = {}; army[sub] = 9;
+  return {
+    id: id, title: 'All 180 garrison units of ' + city + ' reach the field', covers: ['AUDIT §2.13'],
+    session: { playerSide: side, armyTroops: army },
+    local: { seenBattleBriefing: true, showCoachMarks: false },
+    url: 'line-battle.html?from=map&mapType=' + mapType + '&city=' + city,
+    waitFor: 'typeof gameScene === "object" && gameScene && !!gameScene.add && gameScene.sys.isActive() && (function(){' +
+      'if (!window.__c) { window.__c = 1; window.__t = 1000; game.loop.stop(); if (!(gameScene._aiMeleeStrokes||[]).length) startDrawTimer();' +
+      '  _abilitiesChosenForThisBattle = true; commitBattle(); }' +
+      'for (var i = 0; i < 20 && !battleStarted; i++) gameScene.sys.step(window.__t += 16.7, 16.7);' +
+      'return battleStarted; })()',
+    setup:
+      'window.__r = soldiers.filter(function(s){ return s.team === "B" && s.kind !== "general"; });' +
+      'window.__n = function(k){ return window.__r.filter(function(s){ return s.kind === k; }).length; };',
+    checks: [
+      { name: '100 melee',   expr: 'window.__n("melee")',   expect: 100 },
+      { name: '50 ranged',   expr: 'window.__n("archer")',  expect: 50 },
+      { name: '30 cavalry',  expr: 'window.__n("cavalry")', expect: 30 },
+      { name: 'every unit stands on the field, clear of the city',
+        expr: 'window.__r.filter(function(s){ return s.container.x < NO_MAN_X1 || s.container.x > W - CITY_STRIP_DEPTH || s.container.y < 0 || s.container.y > H; }).length', expect: 0 },
+      { name: 'no two units of a kind share a spot',
+        expr: 'window.__r.filter(function(a,i){ return window.__r.some(function(b,j){ return j > i && a.kind === b.kind && Math.hypot(a.container.x-b.container.x, a.container.y-b.container.y) < 12; }); }).length', expect: 0 },
+      { name: 'the cavalry wings start clear of the infantry line',
+        expr: 'window.__r.filter(function(a){ return a.kind === "cavalry" && window.__r.some(function(b){ return b.kind === "melee" && Math.hypot(a.container.x-b.container.x, a.container.y-b.container.y) < 24; }); }).length', expect: 0,
+        known: 'AUDIT §3.26' },
+      { name: 'the player army is unaffected',
+        expr: 'soldiers.filter(function(s){ return s.team === "A" && s.kind !== "general"; }).length', expect: 9 }
+    ]
+  };
+}
+
+/* The map keeps its own copy of the table, so read it off the attack briefing:
+   an army one step from the capital arrives, and the panel lists the defenders. */
+function CAPITAL_PANEL(id, mapType, city, lat, lon, side, troops) {
+  return {
+    id: id, title: 'The attack briefing at ' + city + ' lists the same 180 units', covers: ['AUDIT §2.13'],
+    session: { playerSide: side, difficulty: 'normal', mapYear: 490, orbitAngle: 90, enemyArmies: [],
+               armies: [{ cityName: null, lat: lat, lon: lon + 0.01, troops: troops, xp: {}, uid: 1,
+                          moving: true, movePath: [[lat, lon + 0.01], [lat, lon]], moveWpIdx: 0, moveSegProg: 0.9,
+                          moveDestCityName: city, moveDestLat: lat, moveDestLon: lon, moveAttackMapType: mapType }] },
+    local: { seenMapBriefing: true, showCoachMarks: false },
+    url: 'ancient-map.html',
+    waitFor: 'typeof window.toggleTime === "function" && (window.__tk || (window.toggleTime(), window.__tk = 1))' +
+             ' && document.getElementById("cityatk-panel").style.display === "flex"',
+    checks: [
+      { name: 'it is this city',  expr: 'document.getElementById("cityatk-city-name").textContent', expect: city },
+      { name: '180 defenders',    expr: 'document.getElementById("cityatk-def-formations").textContent', expect: '180' }
+    ]
+  };
+}
+
 var SCENARIOS = [
 
   /* ── Smoke: do the two big pages boot at all? ───────────────────────────
@@ -968,7 +1022,13 @@ var SCENARIOS = [
     'typeof window.toggleTime === "function" && (window.__tk || (window.toggleTime(), window.__tk = 1))'
       + ' && sessionStorage.getItem("neutralCities") === "[]"',
     [ { name: 'it is off the captured list',      expr: 'sessionStorage.getItem("capturedCities")', expect: '[]' },
-      { name: 'it is recorded as lost',           expr: 'Object.keys(JSON.parse(sessionStorage.getItem("lostCities"))).join()', expect: 'Thebes' } ])
+      { name: 'it is recorded as lost',           expr: 'Object.keys(JSON.parse(sessionStorage.getItem("lostCities"))).join()', expect: 'Thebes' } ]),
+
+  /* ---- §2.13: the capitals carry the biggest garrison in the game ---- */
+  CAPITAL_FIELD('s2-13-athens-garrison-deploys', 'greek', 'Athens', 'persia', 'saparabara'),
+  CAPITAL_FIELD('s2-13-persepolis-garrison-deploys', 'persian', 'Persepolis', 'greece', 'hoplite'),
+  CAPITAL_PANEL('s2-13-athens-attack-panel', 'greek', 'Athens', 38, 23.73, 'persia', { saparabara: 9 }),
+  CAPITAL_PANEL('s2-13-persepolis-attack-panel', 'persian', 'Persepolis', 29.93, 52.89, 'greece', { hoplite: 9 })
 ];
 
 if (typeof window !== 'undefined') { window.SCENARIOS = SCENARIOS; window.RAW_SESSION_KEYS = RAW_SESSION_KEYS; }

@@ -1532,8 +1532,9 @@ const MAP_TROOP_COUNTS = {
   large:   { melee: 16, archer:  7, cavalry: 4 },
   grand:   { melee: 22, archer:  9, cavalry: 6 },
   massive: { melee: 28, archer: 12, cavalry: 8 },
-  greek:   { melee: 14, archer:  6, cavalry: 4 },
-  persian: { melee: 18, archer:  8, cavalry: 5 },
+  // The two capitals hold the biggest garrisons: taking one ends the campaign.
+  greek:   { melee: 100, archer: 50, cavalry: 30 },
+  persian: { melee: 100, archer: 50, cavalry: 30 },
 };
 let AI_MELEE_COUNT = 10, AI_ARCHER_COUNT = 5, AI_CAV_COUNT = 3; // enemy garrison size — set by map type
 function applyMapCounts() {

@@ -985,6 +985,5 @@ side, and the AI recruits and builds temples only in cities it holds: all three 
 Two Persian-side asymmetries (one-sided uprisings, Persian neutral-city
 garrisons) are **confirmed design choices**, not defects — they balance Persia's
 much larger starting empire. `AUDIT.md` §2.11 has the detail. Do not "fix" them.
-**§2.13 is not one of them**: the two capitals carry the weakest large garrisons
-in the game because `mapType` keys both the renderer and the garrison table, and
-it costs Athens more than Persepolis.
+The two capitals hold the biggest garrisons in the game (100 melee, 50 ranged, 30
+cavalry, set by the owner on 2026-12-27, §2.13); do not trim them back to `massive`.
