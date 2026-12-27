@@ -598,7 +598,7 @@ function ptlReadSave(id){ try{ var v=localStorage.getItem(_ptlSaveSlotKey(id)); 
 function ptlAnySave(){ for(var i=0;i<_PTL_SAVE_SLOTS.length;i++){ if(ptlReadSave(_PTL_SAVE_SLOTS[i])) return true; } return false; }
 function ptlRestoreSnapshot(data){ try{ sessionStorage.clear(); Object.keys(data||{}).forEach(function(k){ sessionStorage.setItem(k,data[k]); }); }catch(e){} }
 function ptlLoadSaveAndGo(id){ var m=ptlReadSave(id); if(!m||!m.data) return false; ptlRestoreSnapshot(m.data); window.location.href='ancient-map.html'; return true; }
-function ptlImportSave(id,fileText){ try{ var m=JSON.parse(fileText); if(!m||!m.data||!m.data.playerSide) return false; if(!m.v)m.v=1; localStorage.setItem(_ptlSaveSlotKey(id), JSON.stringify(m)); return true; }catch(e){ return false; } }
+function ptlImportSave(id,fileText){ try{ var m=JSON.parse(fileText); if(!m||!m.data||!m.data.playerSide) return false; if(!m.v)m.v=1; if(m.name!=null)m.name=String(m.name).slice(0,20); localStorage.setItem(_ptlSaveSlotKey(id), JSON.stringify(m)); return true; }catch(e){ return false; } }
 
 var _ldImportTarget=null;
 function _ldAgo(ts){ if(!ts)return''; var s=Math.floor((Date.now()-ts)/1000); if(s<60)return'just now'; if(s<3600)return Math.floor(s/60)+'m ago'; if(s<86400)return Math.floor(s/3600)+'h ago'; return Math.floor(s/86400)+'d ago'; }

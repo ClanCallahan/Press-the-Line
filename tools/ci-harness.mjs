@@ -39,7 +39,7 @@ const argOf = (flag, dflt) => {
 const PORT       = Number(argOf('--port', 8123));
 const ONLY       = argOf('--only', null);
 const HEADFUL    = argv.includes('--headful');
-const TIMEOUT_MS = Number(argOf('--timeout', 300000));   // whole run, not per scenario
+const TIMEOUT_MS = Number(argOf('--timeout', 600000));   // whole run, not per scenario
 
 /* Third-party requests the run deliberately aborts: the Google satellite tiles
    and the web fonts. Cosmetic, no check asserts on them, and several hundred
@@ -130,6 +130,9 @@ try {
   const puppeteer = (await import('puppeteer')).default;
   browser = await puppeteer.launch({
     headless: !HEADFUL,
+    /* Puppeteer caps any single call at 180 s by default, and the wait below is one
+       call - so without this the run died at 3 minutes whatever TIMEOUT_MS said. */
+    protocolTimeout: TIMEOUT_MS + 30000,
     args: [
       '--no-sandbox',                    // required on CI runners
       '--disable-setuid-sandbox',
@@ -163,7 +166,8 @@ try {
   try {
     await page.waitForFunction('window.__PTL_HARNESS_DONE === true',
                                { timeout: TIMEOUT_MS, polling: 500 });
-  } catch {
+  } catch (e) {
+    log('wait failed: ' + e.message);
     log('TIMEOUT — the harness never set __PTL_HARNESS_DONE.');
     log('Usually the harness page itself threw. Page console follows:\n');
     log(dumpLog());

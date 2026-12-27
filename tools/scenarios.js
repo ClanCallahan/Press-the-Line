@@ -1140,6 +1140,84 @@ var SCENARIOS = [
     checks: [
       { name: 'it says Field Army',  expr: '/Field Army/.test((document.querySelector(".leaflet-popup") || {}).textContent)', expect: true },
       { name: 'it does not say Garrison', expr: '/Garrison/.test((document.querySelector(".leaflet-popup") || {}).textContent)', expect: false }
+    ] },
+
+  /* ---- Small fixes: §3.10, §3.5, §2.15 ---- */
+  { id: 's3-10-import-name-clamped', title: 'The title screen limits an imported save name to 20 characters', covers: ['AUDIT §3.10'],
+    session: {}, url: 'index.html', waitFor: 'typeof ptlImportSave === "function"',
+    setup: 'window.__imp = function(name){ var m = { v: 1, ts: 1, year: 490, faction: "greece", data: { playerSide: "greece" } };' +
+      '  if (name !== undefined) m.name = name; return ptlImportSave("slot1", JSON.stringify(m)) + "|" + ptlReadSave("slot1").name; };',
+    checks: [
+      { name: 'a long name is cut to 20',      expr: 'window.__imp("The Very Long Campaign Of Darius The Great")', expect: 'true|The Very Long Campai' },
+      { name: 'a short name is unchanged',     expr: 'window.__imp("Darius")', expect: 'true|Darius' },
+      { name: 'a save without a name imports', expr: 'window.__imp()', expect: 'true|undefined' }
+    ] },
+  { id: 's3-5-battle-text-escaped', title: 'Text from a loaded save cannot run as code in the battle panels', covers: ['AUDIT §3.5'],
+    session: { playerSide: 'greece', armyTroops: { hoplite: '<img src=x onerror="window.__PWNED=1">', toxotai: 3 }, armyXp: {},
+               techEffects: { greece: { unitUnlocks: { 'x"><img src=y onerror="window.__PWNED2=1">': true } }, persia: {} } },
+    local: { seenBattleBriefing: true, showCoachMarks: false },
+    url: 'line-battle.html?from=map&mapType=small&city=Sardis',
+    waitFor: 'typeof gameScene === "object" && gameScene && !!gameScene.add && document.querySelectorAll("#troop-selector .sub-btn").length > 0',
+    setup: 'renderSelector();',
+    checks: [
+      { name: 'no image injected by a unit count',   expr: 'document.querySelectorAll("img[src=\'x\']").length', expect: 0 },
+      { name: 'no image injected by a tech name',    expr: 'document.querySelectorAll("img[src=\'y\']").length', expect: 0 },
+      { name: 'nothing ran',                         expr: 'typeof window.__PWNED + typeof window.__PWNED2', expect: 'undefinedundefined' },
+      { name: 'an ordinary count still shows',
+        expr: 'document.querySelector("#troop-selector [data-sub=toxotai] .s-cnt").textContent', expect: '0 / 3' }
+    ] },
+  { id: 's2-15-razed-city-population', title: 'An erased city shows the tenth of its population that is left', covers: ['AUDIT §2.15'],
+    session: { playerSide: 'greece', difficulty: 'normal', mapYear: 490, treasury: 100000, taxRate: 8, orbitAngle: 90,
+      capturedCities: ['Sardis', 'Gordion'], slavedCities: ['Gordion'], erasedCities: { Sardis: { newName: 'Nea Hellas', history: 'Rebuilt' } },
+      aiState: NO_RECRUIT, enemyArmies: [] },
+    local: { seenMapBriefing: true, showCoachMarks: false },
+    url: 'ancient-map.html', waitFor: 'typeof window.onYearAdvance === "function" && document.querySelectorAll(".leaflet-marker-icon").length > 80',
+    /* Click every marker and note the population its popup shows. */
+    setup: 'window.__read = function(){ var out = {}; [].forEach.call(document.querySelectorAll(".leaflet-marker-icon"), function(e){' +
+      '  e.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));' +
+      '  var ps = document.querySelectorAll(".leaflet-popup"), p = ps[ps.length - 1], m = p && p.textContent.match(/Population: ([\\d,]+)/);' +
+      '  if (m) out[p.querySelector(".pname").textContent] = +m[1].replace(/,/g, ""); }); return out; };' +
+      'window.__p0 = window.__read(); Math.random = function(){ return 0.9; }; window.onYearAdvance();' +
+      'if (window.isTimeRunning && window.isTimeRunning()) window.toggleTime(); window.__p1 = window.__read();',
+    checks: [
+      { name: 'the erased city shows a tenth',            expr: 'window.__p0["Nea Hellas"]', expect: 5937 },
+      { name: 'still about a tenth after a year',         expr: 'window.__p1["Nea Hellas"] > 0 && window.__p1["Nea Hellas"] < 5937 * 1.2', expect: true },
+      { name: 'the enslaved city is unchanged',           expr: 'window.__p0["Gordion"]', expect: 30000 },
+      { name: 'an untouched enemy city is unchanged',     expr: 'window.__p0["Damascus"]', expect: 237456 }
+    ] },
+  { id: 's1-5-army-records-cleaned', title: 'A doctored army record in a loaded save cannot run code on the map', covers: ['AUDIT §1.5'],
+    session: { playerSide: 'greece', difficulty: 'normal', mapYear: 490, treasury: 100000, taxRate: 8, orbitAngle: 90,
+      armies: [{ cityName: 'Athens', lat: 38, lon: 23.73, uid: 1, xp: { hoplite: XP(2, 600, 600) }, troops: { hoplite: '<img src=x onerror="window.__PWNED=1">' } }],
+      enemyArmies: [{ cityName: 'Sardis', lat: 38.49, lon: 28.04, faction: 'P', role: 'garrison', xp: {}, troops: { saparabara: 7, immortals: '3' },
+                      moveAction: 'move', movePath: null, moveDestName: '<img src=x onerror="window.__PWNED=1">' }] },
+    local: { seenMapBriefing: true, showCoachMarks: false },
+    url: 'ancient-map.html', waitFor: 'typeof window.onYearAdvance === "function" && document.querySelectorAll(".leaflet-marker-icon").length > 80',
+    setup: '[].forEach.call(document.querySelectorAll(".leaflet-marker-icon"), function(e){ e.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true })); });' +
+      'window.__pop = [].map.call(document.querySelectorAll(".leaflet-popup"), function(p){ return p.innerHTML; }).join("");',
+    checks: [
+      { name: 'no image injected',               expr: 'document.querySelectorAll("img[src=\'x\']").length + (/<img src="?x/.test(window.__pop) ? 1 : 0)', expect: 0 },
+      { name: 'nothing ran',                     expr: 'typeof window.__PWNED', expect: 'undefined' },
+      { name: 'the bad count becomes zero',      expr: 'JSON.parse(sessionStorage.getItem("armies"))[0].troops.hoplite', expect: 0 },
+      { name: 'good counts are kept',            expr: 'JSON.stringify(' + EA + '[0].troops)', expect: '{"saparabara":7,"immortals":3}' },
+      { name: 'the next save would be clean',    expr: '/[<>]/.test(JSON.stringify(ptlCampaignSnapshot()))', expect: false }
+    ] },
+  { id: 's1-5-ordinary-armies-untouched', title: 'Control: ordinary army records load exactly as saved', covers: ['AUDIT §1.5'],
+    session: DEFENDER_SESSION({ orbitAngle: 90 }), local: { seenMapBriefing: true, showCoachMarks: false },
+    url: 'ancient-map.html', waitFor: 'typeof window.onYearAdvance === "function"',
+    checks: [
+      { name: 'the player army is identical', expr: 'sessionStorage.getItem("armies")', expect: JSON.stringify(DEFENDER_SESSION().armies) },
+      { name: 'the enemy army is identical',  expr: 'sessionStorage.getItem("enemyArmies")', expect: JSON.stringify(DEFENDER_SESSION().enemyArmies) }
+    ] },
+  { id: 's1-6-city-years-injection', title: 'A doctored lost-city or revolt year in a save cannot run code on the map', covers: ['AUDIT §1.6'],
+    session: { playerSide: 'greece', difficulty: 'normal', mapYear: 490, treasury: 100000, taxRate: 8, orbitAngle: 90, armies: [], enemyArmies: [],
+      lostCities: { Sparta: '<img src=x>' }, neutralCities: ['Thebes'], neutralCityYear: { Thebes: '<img src=y>' } },
+    local: { seenMapBriefing: true, showCoachMarks: false },
+    url: 'ancient-map.html', waitFor: 'typeof window.onYearAdvance === "function" && document.querySelectorAll(".leaflet-marker-icon").length > 80',
+    setup: 'window.__s = {}; [].forEach.call(document.querySelectorAll(".leaflet-marker-icon"), function(e){ e.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));' +
+      '  ["x","y"].forEach(function(k){ if (document.querySelector("img[src=\'" + k + "\']")) window.__s[k] = 1; }); });',
+    checks: [
+      { name: 'lost-city year is inert', expr: 'window.__s.x || 0', expect: 0, known: 'AUDIT §1.6' },
+      { name: 'revolt year is inert',    expr: 'window.__s.y || 0', expect: 0, known: 'AUDIT §1.6' }
     ] }
 ];
 

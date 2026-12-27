@@ -622,7 +622,45 @@ window.addEventListener('load', function() {
     // save is not carried forward into the next save this session takes.
     if (_dirty) sessionStorage.setItem('erasedCities', JSON.stringify(erasedCities));
   })();
-  var armies         = JSON.parse(sessionStorage.getItem('armies')          || '[]');
+  // Army records ride in save files too, and their unit counts and place names are
+  // written into marker and popup HTML. Same treatment as erasedCities, at the parse:
+  // counts and health become plain numbers, and text loses < > and double quotes.
+  // Written back only if something changed, so an ordinary save is left untouched.
+  function loadArmyRecords(key) {
+    var raw = sessionStorage.getItem(key) || '[]', list = JSON.parse(raw);
+    if (!Array.isArray(list)) list = [];
+    function clean(v) {
+      if (typeof v === 'string') return v.replace(/[<>"]/g, '');
+      if (Array.isArray(v)) return v.map(clean);
+      if (v && typeof v === 'object') {
+        var out = {};
+        Object.keys(v).forEach(function(k) { out[clean(k)] = clean(v[k]); });
+        return out;
+      }
+      return v;
+    }
+    list = list.map(function(a) {
+      a = clean(a);
+      if (!a || typeof a !== 'object') return a;
+      Object.keys(a.troops || {}).forEach(function(sub) {
+        var n = Number(a.troops[sub]);
+        a.troops[sub] = isFinite(n) ? Math.max(0, Math.floor(n)) : 0;
+      });
+      Object.keys(a.xp || {}).forEach(function(sub) {
+        if (!Array.isArray(a.xp[sub])) { a.xp[sub] = []; return; }
+        a.xp[sub].forEach(function(e) {
+          ['xp', 'kills', 'hpRem', 'hpCap'].forEach(function(f) {
+            if (e && typeof e[f] === 'string') e[f] = Number(e[f]) || 0;
+          });
+        });
+      });
+      return a;
+    });
+    var cleaned = JSON.stringify(list);
+    if (cleaned !== raw) sessionStorage.setItem(key, cleaned);
+    return list;
+  }
+  var armies         = loadArmyRecords('armies');
   var cityPopReductions = JSON.parse(sessionStorage.getItem('cityPopReductions') || '{}');
   // ── Multi-city levy state ─────────────────────────────────────────────────
   // _levyMusters keys a muster (one per multi-city raise/recruit) to its origin
@@ -4206,9 +4244,8 @@ function troopIconSVG(sub, px) {
     var typeLabel = lostToEnemy ? enemyLabel : nativeLabel;
     var cls = lostToEnemy ? (playerIsGreece ? 'pp' : 'pg') : (showAsGreek ? 'pg' : 'pp');
 
-    // Population: enslaved cities lose 90%; all other player cities gain their share
-    var dispPop = slaved ? Math.round(pop * 0.1) : (pop + (popBonuses[name] || 0));
-    dispPop = Math.max(0, dispPop - (cityPopReductions[name] || 0));
+    // Population: enslaved and erased cities keep 10%; other player cities gain their share
+    var dispPop = getEffectiveCityPop(name);
     var popStr = dispPop.toLocaleString();
 
     // Badge — erased gets special treatment; lost-to-enemy gets a loss indicator
@@ -8341,7 +8378,7 @@ function troopIconSVG(sub, px) {
   var ENEMY_CAPITOL_KEY  = playerSide === 'greece' ? '29.93,52.89' : '38,23.73';
 
   // ── Enemy army state ──────────────────────────────────────────────────────
-  var enemyArmies = JSON.parse(sessionStorage.getItem('enemyArmies') || '[]');
+  var enemyArmies = loadArmyRecords('enemyArmies');
   var enemyArmyLayerGroup = L.layerGroup().addTo(map);
 
   // ── State I/O ─────────────────────────────────────────────────────────────
@@ -9454,9 +9491,7 @@ function troopIconSVG(sub, px) {
     var typeLabel   = (gk === 1 ? 'Greek City' : 'Persian City');
     var cls         = (showAsGreek ? 'pg' : 'pp');
 
-    var basePop  = CITY_POPS[cityName] || 0;
-    var dispPop  = slaved ? Math.round(basePop * 0.1) : (basePop + (popBonuses[cityName] || 0));
-    dispPop      = Math.max(0, dispPop - (cityPopReductions[cityName] || 0));
+    var dispPop  = getEffectiveCityPop(cityName);
     var popStr   = dispPop.toLocaleString();
 
     // Marker size tracks the city's CURRENT population: re-derive the tier from
