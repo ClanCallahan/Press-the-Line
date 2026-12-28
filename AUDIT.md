@@ -1070,8 +1070,20 @@ it needs its own batch; do not narrow `CAVALRY_RANGE` or the shoot range as a
 shortcut, since both are load-bearing for striking and firing.
 
 ### 2.19 Lightning damage skips the whole damage pipeline, armor included
-**CONFIRMED 2026-12-26 (axis 3). New.** `line-battle.html`
-Anchor: `function _applyBoltDamage(s, dmg)` (**1 definition, 1 call site**).
+**FIXED 2026-12-28 (kill credit); ignoring armor is intentional.** `line-battle.html`
+Anchor: `function _applyBoltDamage(s, dmg, caster)` (**1 definition, 1 call site**).
+
+**Owner decision, 2026-12-28:** lightning keeps bypassing armor and every other
+modifier (consequence 1 below is a design choice, do not "fix" it), but its kills are
+credited. Damage dealt, capped at the hp the target had left, now goes to the casting
+general's `_boltKills`, even if that general has died since. `buildBattleBreakdown`
+gives it its own "Lightning" row and its own share of the enemy's losses, so Killed
+still adds up. It also feeds `_battleStats` `dealt` / `taken`, but not `hits`, which
+would skew Hit%. Generals have no XP and troops get none for lightning, so nothing new
+goes to the map. The general's *melee* kills are still uncredited: `_formationKills` is
+never initialised on a general. Guarded by `s2-19-lightning-credited`.
+
+What follows is the finding as first written.
 
 `applyDamage` is the single damage choke point and carries about twelve
 modifiers before it touches `hp` — exhausted attacker, attacker health fraction,
