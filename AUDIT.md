@@ -602,7 +602,12 @@ Anchors: `var detach = { cityName: srcArmy.cityName` and
 is not wired into the split path it would fix.
 
 ### 2.9 `burnTemple` is free, instant and unconfirmed
-**CONFIRMED.** `ancient-map.html`
+**FIXED 2026-12-27** by a confirmation in the temple's own row (`_burnTid`,
+`templeBurnConfirm`). Burning stays free and instant once confirmed: owner's choice.
+"Keep" takes the place Burn had, so a double tap is safe. Guarded by
+`s2-9-burn-asks-first`. Original entry:
+
+`ancient-map.html`
 Anchor: `window.templeBurnAction`
 
 The player-facing action calls `burnTemple(tid)` directly: no cost, no

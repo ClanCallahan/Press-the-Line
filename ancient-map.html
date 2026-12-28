@@ -12306,10 +12306,11 @@ function troopIconSVG(sub, px) {
   }
 
   // ── Temple management / capture modal (player) ────────────────────────────
-  var _manageCity = null, _convertTid = null;
+  var _manageCity = null, _convertTid = null, _burnTid = null;   // _burnTid: temple whose row is asking "burn it?"
   window.openTempleManager = function(city, captureMode) {
     if (!city || templesInCity(city).length === 0) return;
     _manageCity = city;
+    _burnTid = null;
     var titleEl = document.getElementById('temple-manage-title');
     var subEl   = document.getElementById('temple-manage-sub');
     if (titleEl) titleEl.textContent = (captureMode ? '\u2694 ' + city + ' Captured' : 'Temples of ' + city);
@@ -12329,6 +12330,15 @@ function troopIconSVG(sub, px) {
         ? '<span class="tm-build">\u23F3 rising \u00b7 ' + t.completeYear + ' BCE</span>'
         : '<span class="tm-done">\u2713 standing</span>';
       var ownerTxt = mineGod ? '' : '<span class="tm-foreign">foreign \u2014 serves the enemy</span>';
+      // Keep sits where Burn was, so a double tap cannot burn the temple.
+      if (t.tid === _burnTid) return '<div class="tm-row">'
+        + '<span class="tm-glyph">' + (def.icon || '') + '</span>'
+        + '<div class="tm-info"><div class="tm-god">Burn the temple of ' + (def.god || t.god) + '?</div>'
+        + '<div class="tm-status" style="color:#ffb38f">This cannot be undone.</div></div>'
+        + '<div class="tm-actions">'
+        + '<button class="tm-btn tm-convert tm-keep" onclick="window.templeBurnCancel()">Keep</button>'
+        + '<button class="tm-btn tm-burn tm-burn-yes" onclick="window.templeBurnConfirm()">\uD83D\uDD25 Burn it</button>'
+        + '</div></div>';
       return '<div class="tm-row">'
         + '<span class="tm-glyph">' + (def.icon || '') + '</span>'
         + '<div class="tm-info"><div class="tm-god">' + (def.god || t.god) + '</div>'
@@ -12343,14 +12353,21 @@ function troopIconSVG(sub, px) {
   window.closeTempleManager = function() {
     document.getElementById('temple-manage-panel').style.display = 'none';
     _manageCity = null;
+    _burnTid = null;
   };
-  window.templeBurnAction = function(tid) {
-    burnTemple(tid);
+  // Burn only asks; templeBurnConfirm does it.
+  window.templeBurnAction = function(tid) { _burnTid = tid; _renderTempleManager(); };
+  window.templeBurnCancel = function() { _burnTid = null; _renderTempleManager(); };
+  window.templeBurnConfirm = function() {
+    if (!_burnTid) return;
+    burnTemple(_burnTid);
+    _burnTid = null;
     if (_manageCity && templesInCity(_manageCity).length > 0) _renderTempleManager();
     else window.closeTempleManager();
   };
   window.startTempleConvert = function(tid) {
     _convertTid = tid;
+    if (_burnTid) window.templeBurnCancel();
     var treasury = parseInt(sessionStorage.getItem('treasury') || '0', 10);
     var listEl = document.getElementById('temple-convert-list');
     var opts = (TEMPLES[playerSide] || []).filter(function(g){ return godAcceptsNewTemple(g.id); }).map(function(g){

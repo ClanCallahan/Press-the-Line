@@ -1290,11 +1290,38 @@ var SCENARIOS = [
     local: { seenMapBriefing: true, showCoachMarks: false },
     url: 'ancient-map.html', waitFor: 'typeof window.onYearAdvance === "function" && typeof window.openTempleManager === "function"',
     setup: 'window.openTempleManager("Athens"); window.__act = [].map.call(document.querySelectorAll(".tm-burn"), function(b){ return b.getAttribute("onclick"); });' +
-      'document.querySelector(".tm-burn").click();',
+      'document.querySelector(".tm-burn").click(); document.querySelector(".tm-burn-yes").click();',
     checks: [
       { name: 'clicking Burn runs nothing extra', expr: 'typeof window.__PWNED', expect: 'undefined' },
       { name: 'an ordinary id is unchanged',      expr: 'window.__act[1]', expect: "window.templeBurnAction('t7')" },
       { name: 'Burn still burns that temple',     expr: 'document.querySelectorAll(".tm-burn").length', expect: 1 }
+    ] },
+  /* AUDIT 2.9: Burn asks first. __s() lists the temples left in storage. */
+  { id: 's2-9-burn-asks-first', title: 'Burning a temple asks first, and only a confirmed burn destroys it', covers: ['AUDIT §2.9'],
+    session: { playerSide: 'greece', difficulty: 'normal', mapYear: 490, treasury: 100000, taxRate: 8, orbitAngle: 90,
+      temples: [['t7', 'zeus'], ['t8', 'zeus']].map(function (t, i) {
+        return { tid: t[0], god: t[1], city: 'Athens', slot: i, status: 'done', completeYear: 495, startYear: 496 }; }) },
+    local: { seenMapBriefing: true, showCoachMarks: false },
+    url: 'ancient-map.html', waitFor: 'typeof window.onYearAdvance === "function" && typeof window.openTempleManager === "function"',
+    setup: 'window.__s = function(){ return JSON.parse(sessionStorage.getItem("temples")).map(function(t){ return t.tid; }).join(); };' +
+      'window.__c = function(sel){ var e = document.querySelector(sel); if (e) e.click(); return !!e; };' +
+      'window.__r = {}; window.openTempleManager("Athens"); __c(".tm-burn");' +
+      '__r.asked = __s(); __r.text = document.getElementById("temple-manage-list").textContent;' +
+      '__r.first = document.querySelector(".tm-row .tm-btn").textContent;' +
+      '__c(".tm-keep"); __r.kept = __s() + " " + document.querySelectorAll(".tm-burn-yes").length;' +
+      '__c(".tm-burn"); window.closeTempleManager(); window.openTempleManager("Athens"); __r.reopened = __s() + " " + document.querySelectorAll(".tm-burn-yes").length;' +
+      'if (window.templeBurnConfirm) window.templeBurnConfirm(); __r.stray = __s();' +
+      '[].slice.call(document.querySelectorAll(".tm-burn"), -1)[0].click(); __c(".tm-burn-yes"); __r.burned = __s();' +
+      '__c(".tm-burn"); __c(".tm-burn-yes"); __r.last = __s() + "|" + document.getElementById("temple-manage-panel").style.display;',
+    checks: [
+      { name: 'clicking Burn destroys nothing yet',      expr: '__r.asked', expect: 't7,t8' },
+      { name: 'it asks, naming the god',                 expr: '/Burn the temple of Zeus\\?/i.test(__r.text)', expect: true },
+      { name: 'Keep sits where Burn was',                expr: '__r.first', expect: 'Keep' },
+      { name: 'Keep leaves both temples standing',       expr: '__r.kept', expect: 't7,t8 0' },
+      { name: 'closing the panel drops the question',    expr: '__r.reopened', expect: 't7,t8 0' },
+      { name: 'a confirm with no question does nothing', expr: '__r.stray', expect: 't7,t8' },
+      { name: 'confirming burns the chosen temple only', expr: '__r.burned', expect: 't7' },
+      { name: 'burning the last temple closes the panel', expr: '__r.last', expect: '|none' }
     ] },
 
   /* ---- §2.17: AI armies judge the balance of power around them ---- */
