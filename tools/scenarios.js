@@ -1177,6 +1177,34 @@ var SCENARIOS = [
       { name: 'no Greek unit is among them',        expr: 'window.__b.filter(function(s){ return UNIT_STATS[s.subtype].side === "greece"; }).length', expect: 0 },
       { name: 'nothing is staged for a later one',  expr: 'sessionStorage.getItem("__staged")', expect: 'null' } ] },
 
+  /* ---- Dev tools: both unlocks stay on from map to battle and back, but stay out of saves ---- */
+  { id: 'dev-unlocks-survive-battle', title: 'Dev: both unlocks are still on after a battle, and never enter a save', covers: ['Dev tools'],
+    session: { playerSide: 'greece', difficulty: 'normal', mapYear: 490, treasury: 100000, taxRate: 8, orbitAngle: 90, temples: [], armyTroops: { hoplite: 3 } },
+    local: { seenMapBriefing: true, seenBattleBriefing: true, showCoachMarks: false },
+    /* techEffects is dropped on the way back, so what is read there was rebuilt by the returning map. */
+    waitFor: '(function(){ var S = sessionStorage, go = function(u){ location.href = new URL(u, document.baseURI).href; return false; };' +
+      'if (typeof BATTLE_TECH === "object") { if (S.getItem("__step") !== "1") return false; S.setItem("__step", "2");' +
+      '  S.setItem("__battle", Object.keys(BATTLE_TECH.A.unlockedShouts).length + "/" + Object.keys(BATTLE_TECH.A.unitUnlocks).length); S.removeItem("techEffects"); return go("ancient-map.html?t=1"); }' +
+      'if (typeof window.onYearAdvance !== "function") return false;' +
+      'if (S.getItem("__step") === "2") return !!S.getItem("techEffects");' +
+      'if (S.getItem("__step")) return false; S.setItem("__step", "1");' +
+      'document.getElementById("dev-unlock-troops").click(); document.getElementById("dev-unlock-tech").click();' +
+      'return go("line-battle.html?from=map&mapType=small&city=Sardis"); })()',
+    url: 'ancient-map.html',
+    setup: 'var S = sessionStorage, T = document.getElementById("dev-unlock-troops"), G = document.getElementById("dev-unlock-tech"), fx = function(){ var g = JSON.parse(S.getItem("techEffects")).greece; return Object.keys(g.unlockedShouts).length + "/" + Object.keys(g.unitUnlocks).length; };' +
+      'window.__m = { back: fx(), labels: T.textContent + "|" + G.textContent, inSave: "devUnlocks" in ptlCampaignSnapshot() };' +
+      'G.click(); window.__m.troopsOnly = fx(); window.__m.kept = S.getItem("devUnlocks"); T.click(); window.__m.none = fx(); T.click(); G.click();' +
+      'ptlRestoreSnapshot(ptlCampaignSnapshot()); window.__m.loaded = S.getItem("devUnlocks");',
+    checks: [
+      { name: 'the battle has all shouts and troops',       expr: 'sessionStorage.getItem("__battle")', expect: '6/3' },
+      { name: 'back on the map they are still unlocked',    expr: 'window.__m.back', expect: '6/3' },
+      { name: 'both buttons say so',                        expr: '/Troops Unlocked\\|.*Temple Tech Unlocked/.test(window.__m.labels)', expect: true },
+      { name: 'temple tech switches off by itself',         expr: 'window.__m.troopsOnly + " " + window.__m.kept', expect: '0/3 {"troops":true,"tech":false}' },
+      { name: 'and both can be off',                        expr: 'window.__m.none', expect: '0/0' },
+      { name: 'a save does not carry them',                 expr: 'window.__m.inSave', expect: false },
+      { name: 'and loading a save clears them',             expr: 'window.__m.loaded', expect: null }
+    ] },
+
   /* ---- Dev tools: Unlock Temple Tech. Click it on the map, then go on to a battle ---- */
   ...['greece', 'persia'].map(function (side) {
   var units = side === 'greece' ? 'alexandrian,ekdromoi,hetairoi' : 'heavyCav,heavySkirmisher,scytheChariot,warElephant';
