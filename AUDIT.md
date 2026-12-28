@@ -916,6 +916,31 @@ road-battle clear looks like belt-and-braces. Only enumerating all three
 together shows the gap.
 
 ### 2.17 The AI's momentum is permanently zero, so its doctrine is a constant
+**SUPERSEDED 2026-12-27 by an owner-designed rule.** Connecting the score as described
+below was simulated and rejected: one loss made the AI defensive, and only winning a
+battle could end that, so it never attacked again. Instead each AI army judges the
+balance of power around it (`aiBalancePass`, anchor `var AI_CHAIN_CITIES   = 4;`):
+
+- It compares field armies only, by the strength figure in the attack briefing, within
+  a chain of 4 cities in every direction.
+- At 3 to 1 against it, or worse than 2 to 1 if it lost a battle in the last year, it
+  falls back one friendly city at a time along the road to its capital.
+- It returns when the ratio is no longer broken **both** where it stands and at the place
+  it left (`fallFrom`). Checking only where it stands made armies walk straight back.
+  Reaching the capital must not clear `fallFrom`, for the same reason: that took one
+  simulated case from 26 fall-backs in ten years to 4.
+- Falling-back armies come first for recruits, mercenaries and healing.
+- An army in the capital never falls back. Player armies within a year's march of the
+  capital are attacked by the nearest free armies, unless even together they face 3 to 1.
+- Cut off from the capital, an army falls back the same way toward the largest city in
+  its own supply network, and stands there once it arrives (`aiLargestCityInNetwork`).
+  Cities are ranked by size before recruiting: on current population an army marched back
+  and forth between Miletus and Ephesus as each was drained by recruits.
+
+`momentum` and `doctrine` are still computed and still never leave their defaults; the
+rule does not use them. Guarded by the sixteen `ai-*` scenarios. Tuning: the four `AI_*`
+constants at the anchor. Original entry:
+
 **CONFIRMED 2026-12-26 (phase 2, save axis).** `ancient-map.html`
 Anchors: `var result = sessionStorage.getItem('lastBattleResult');` (**1 match**)
 and `aiState.momentum` (**3 matches** — one default, two writers)
@@ -2592,6 +2617,7 @@ running it:
   has confirmed the AI gets the player's full arrears-and-desertion model, and
   that **temple building stays where it is in the chain** (§2.12).
 - **DONE 2026-12-27 — Escaping batch, plus §2.15** — §3.5 (the battle layer has no escaping helper) and §3.10.
+- **DONE 2026-12-27 — AI falls back when outmatched** — §2.17, by a new rule.
 - **DONE 2026-12-27 — Defender losses** — §2.5, §2.6 and §2.16.
 - **DONE 2026-12-27 — Balance batch** — §2.13 (capital garrisons). Touches both files, since
   `MAP_TROOP_COUNTS` is a mirror.
