@@ -731,6 +731,10 @@ window.addEventListener('load', function() {
   // the player's own recruitment — enemy merc markets and the AI are untouched.
   // In-memory only; resets on full page reload.
   var devUnlockAll = false;
+  // Dev override: when true, getTechEffects treats every temple tech of the PLAYER's
+  // pantheon as unlocked. No temple is built and no gold is spent. In-memory only, like
+  // devUnlockAll.
+  var devUnlockTech = false;
   function mercMarketSide() { return playerSide === 'greece' ? 'persia' : 'greece'; }
   function aiNativeSide()   { return ENEMY_FACTION === 'P' ? 'persia' : 'greece'; }
 
@@ -7811,16 +7815,29 @@ function troopIconSVG(sub, px) {
     // after toggling reads the same unlocks (the battle map gates draw buttons
     // on techEffects.unitUnlocks).
     if (typeof saveTechEffectsToSession === 'function') saveTechEffectsToSession();
-    var btn = document.getElementById('dev-unlock-troops');
-    btn.textContent = devUnlockAll ? '✔ Troops Unlocked' : 'Unlock Troops';
-    btn.style.background  = devUnlockAll ? 'rgba(30,70,30,.6)'   : 'rgba(60,45,15,.6)';
-    btn.style.borderColor = devUnlockAll ? 'rgba(60,160,60,.6)'  : 'rgba(180,140,50,.55)';
-    btn.style.color       = devUnlockAll ? '#88ee88'             : '#e8c878';
+    _devUnlockRefresh('dev-unlock-troops', devUnlockAll, '✔ Troops Unlocked', 'Unlock Troops');
+  });
+
+  // Unlock Temple Tech (dev) — the same kind of toggle for every temple tech.
+  document.getElementById('dev-unlock-tech').addEventListener('click', function() {
+    devUnlockTech = !devUnlockTech;
+    saveTechEffectsToSession();
+    _devUnlockRefresh('dev-unlock-tech', devUnlockTech, '✔ Temple Tech Unlocked', 'Unlock Temple Tech');
+  });
+
+  // Restyle a dev unlock button and redraw any open panel that shows unlocks.
+  function _devUnlockRefresh(id, on, onLabel, offLabel) {
+    var btn = document.getElementById(id);
+    btn.textContent = on ? onLabel : offLabel;
+    btn.style.background  = on ? 'rgba(30,70,30,.6)'   : 'rgba(60,45,15,.6)';
+    btn.style.borderColor = on ? 'rgba(60,160,60,.6)'  : 'rgba(180,140,50,.55)';
+    btn.style.color       = on ? '#88ee88'             : '#e8c878';
     var ap = document.getElementById('army-panel');
     if (ap && ap.style.display !== 'none' && typeof _renderArmyPanelVariants === 'function') {
       _renderArmyPanelVariants();
     }
-  });
+    if (document.getElementById('empire-panel').style.display === 'flex') refreshEmpirePanel();
+  }
 
   // ── Empire Panel ──────────────────────────────────────────────────────────
   if (!sessionStorage.getItem('treasury'))     sessionStorage.setItem('treasury',     playerSide === 'greece' ? '350000' : '100000');
@@ -11695,7 +11712,7 @@ function troopIconSVG(sub, px) {
       var tree = TECH_TREES[t.id] || [];
       // Active tech for a god == number of COMPLETED temples of that god. The
       // first `comp` techs in the tree are unlocked, the rest are inactive.
-      var comp = completedOfGod(t.id);
+      var comp = (devUnlockTech && side === playerSide) ? tree.length : completedOfGod(t.id);
       for (var i = 0; i < tree.length && i < comp; i++) {
         var e = tree[i].effect;
         if (!e) continue;
@@ -12810,6 +12827,9 @@ function troopIconSVG(sub, px) {
     <button id="dev-clear-all" class="dev-action-btn" style="background:rgba(70,20,20,.6);border-color:rgba(140,40,40,.5);color:#dd8888;">Clear All</button>
     <button id="dev-reset-tutorial" class="dev-action-btn" style="background:rgba(30,40,80,.6);border-color:rgba(70,110,180,.55);color:#9ec4ff;">Reset Tutorial</button>
     <button id="dev-unlock-troops" class="dev-action-btn" style="background:rgba(60,45,15,.6);border-color:rgba(180,140,50,.55);color:#e8c878;">Unlock Troops</button>
+  </div>
+  <div class="dev-btns" style="margin-top:5px;">
+    <button id="dev-unlock-tech" class="dev-action-btn" style="background:rgba(60,45,15,.6);border-color:rgba(180,140,50,.55);color:#e8c878;">Unlock Temple Tech</button>
   </div>
 </div>
 <!-- ── Raise an Army Panel ──────────────────────────────────────────────── -->

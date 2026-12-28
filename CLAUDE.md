@@ -883,7 +883,7 @@ the round-trip rewrites them.
 Where a change is not isolated to one mechanism, exercise the path end to end:
 title → intro → map → launch a battle → return, since almost every bug in this
 codebase is a handoff bug. The map's dev tools (Reset Tutorial, Unlock Troops,
-city/road editors) exist to make that loop fast.
+Unlock Temple Tech, city/road editors) exist to make that loop fast.
 
 Two instruments already in the game are worth using instead of adding print
 statements:

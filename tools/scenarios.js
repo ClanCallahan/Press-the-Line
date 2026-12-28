@@ -1177,6 +1177,34 @@ var SCENARIOS = [
       { name: 'no Greek unit is among them',        expr: 'window.__b.filter(function(s){ return UNIT_STATS[s.subtype].side === "greece"; }).length', expect: 0 },
       { name: 'nothing is staged for a later one',  expr: 'sessionStorage.getItem("__staged")', expect: 'null' } ] },
 
+  /* ---- Dev tools: Unlock Temple Tech. Click it on the map, then go on to a battle ---- */
+  ...['greece', 'persia'].map(function (side) {
+  var units = side === 'greece' ? 'alexandrian,ekdromoi,hetairoi' : 'heavyCav,heavySkirmisher,scytheChariot,warElephant';
+  var KEYS = function (o) { return 'Object.keys(' + o + ').sort().join()'; };
+  return { id: 'dev-unlock-temple-tech-' + side, title: 'Dev: Unlock Temple Tech gives ' + side + ' every temple tech, free, on the map and in battle', covers: ['Dev tools'],
+    session: { playerSide: side, difficulty: 'normal', mapYear: 490, treasury: 100000, taxRate: 8, orbitAngle: 90, temples: [],
+               armyTroops: side === 'greece' ? { hoplite: 3 } : { saparabara: 3 } },
+    local: { seenMapBriefing: true, seenBattleBriefing: true, showCoachMarks: false },
+    waitFor: '(function(){ if (typeof BATTLE_TECH === "object") return true; if (typeof window.onYearAdvance !== "function" || window.__k) return false; window.__k = 1;' +
+      'var S = sessionStorage, b = document.getElementById("dev-unlock-tech"), fx = function(){ return S.getItem("techEffects"); };' +
+      'var saved = function(){ return S.getItem("treasury") + S.getItem("temples") + S.getItem("templeUnlocked"); }; var s0 = saved();' +
+      'b.click(); var on = fx(); b.click(); var off = fx(); b.click();' +
+      'S.setItem("__r", JSON.stringify({ again: fx() === on, off: JSON.parse(off), free: saved() === s0, label: b.textContent }));' +
+      'location.href = new URL("line-battle.html?from=map&mapType=small&city=Sardis", document.baseURI).href; return false; })()',
+    url: 'ancient-map.html',
+    setup: 'window.__m = JSON.parse(sessionStorage.getItem("__r"));',
+    checks: [
+      { name: 'the battle has all six shouts',            expr: KEYS('BATTLE_TECH.A.unlockedShouts'), expect: 'berserk,flood,heal,pressLine,rally,terrorize' },
+      { name: 'and all eight general abilities',          expr: KEYS('BATTLE_TECH.A.unlockedGeneralAbilities'), expect: 'archerRange,armorPierce,attackBuff,boltFromAbove,defenseBuff,fearAura,frenzy,spearDurable' },
+      { name: 'and every troop type',                     expr: KEYS('BATTLE_TECH.A.unitUnlocks'), expect: units },
+      { name: 'and the largest general bars',             expr: '[BATTLE_TECH.A.barLingerMult, BATTLE_TECH.A.barRadiusMult, BATTLE_TECH.A.barExtraCount, BATTLE_TECH.A.barWedgeDeg].join()', expect: '5,8,3,40' },
+      { name: 'the enemy gains nothing',                  expr: KEYS('BATTLE_TECH.B.unlockedShouts') + ' + ' + KEYS('BATTLE_TECH.B.unitUnlocks') + ' + BATTLE_TECH.B.barRadiusMult', expect: '1' },
+      { name: 'no gold is spent and no temple appears',   expr: 'window.__m.free', expect: true },
+      { name: 'a second click switches it off',           expr: KEYS('window.__m.off.' + side + '.unlockedShouts') + ' + ' + KEYS('window.__m.off.' + side + '.unitUnlocks') + ' + window.__m.off.' + side + '.barRadiusMult', expect: '1' },
+      { name: 'the button says it is on',                 expr: 'window.__m.again && /Temple Tech Unlocked/.test(window.__m.label)', expect: true }
+    ] };
+  }),
+
   /* ---- A city garrison is not an army: never drawn as one, never billed ---- */
   { id: 's-garrison-not-in-replenish', title: 'Defending a city: garrison losses show in the results, not in the replenish panel',
     covers: ['CLAUDE.md §5 battle handoff'],
