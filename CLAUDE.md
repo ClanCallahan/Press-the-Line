@@ -413,7 +413,7 @@ because the init pass rewrites storage to the object form before any year tick
 can run. Any new reader must handle both forms — do not rely on that ordering.
 
 **Transient handoff state** (one battle only; consumed with `removeItem`):
-listed in `_PTL_SAVE_DENY` in `ancient-map.html` (34 keys) and excluded from
+listed in `_PTL_SAVE_DENY` in `ancient-map.html` (35 keys) and excluded from
 saves.
 
 ### `localStorage` — the `ptl.*` namespace (cross-game, per-browser)
@@ -883,7 +883,8 @@ the round-trip rewrites them.
 Where a change is not isolated to one mechanism, exercise the path end to end:
 title → intro → map → launch a battle → return, since almost every bug in this
 codebase is a handoff bug. The map's dev tools (Reset Tutorial, Unlock Troops,
-Unlock Temple Tech, city/road editors) exist to make that loop fast.
+Unlock Temple Tech, city/road editors) exist to make that loop fast. The two unlocks
+stay on across battles through `sessionStorage.devUnlocks`, which is kept out of saves.
 
 Two instruments already in the game are worth using instead of adding print
 statements:

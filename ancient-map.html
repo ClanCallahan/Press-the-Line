@@ -729,12 +729,15 @@ window.addEventListener('load', function() {
   // Dev override: when true, the player's native recruit panel treats every
   // player-side troop type as unlocked (bypasses the tech gate). Affects ONLY
   // the player's own recruitment — enemy merc markets and the AI are untouched.
-  // In-memory only; resets on full page reload.
-  var devUnlockAll = false;
+  // Kept in sessionStorage.devUnlocks so it survives the page loads around a battle.
+  // Not written into saves (_PTL_SAVE_DENY); New Game and loading a save clear it.
+  var _devUnlocks = {};
+  try { _devUnlocks = JSON.parse(sessionStorage.getItem('devUnlocks')) || {}; } catch (e) {}
+  var devUnlockAll = _devUnlocks.troops === true;
   // Dev override: when true, getTechEffects treats every temple tech of the PLAYER's
-  // pantheon as unlocked. No temple is built and no gold is spent. In-memory only, like
-  // devUnlockAll.
-  var devUnlockTech = false;
+  // pantheon as unlocked. No temple is built and no gold is spent. Kept the same way
+  // as devUnlockAll.
+  var devUnlockTech = _devUnlocks.tech === true;
   function mercMarketSide() { return playerSide === 'greece' ? 'persia' : 'greece'; }
   function aiNativeSide()   { return ENEMY_FACTION === 'P' ? 'persia' : 'greece'; }
 
@@ -7811,19 +7814,30 @@ function troopIconSVG(sub, px) {
   // newly-unlocked troop types appear (or disappear) immediately.
   document.getElementById('dev-unlock-troops').addEventListener('click', function() {
     devUnlockAll = !devUnlockAll;
+    _devUnlocksStore();
     // Push the new unlock state into sessionStorage so a battle launched right
     // after toggling reads the same unlocks (the battle map gates draw buttons
     // on techEffects.unitUnlocks).
     if (typeof saveTechEffectsToSession === 'function') saveTechEffectsToSession();
-    _devUnlockRefresh('dev-unlock-troops', devUnlockAll, '✔ Troops Unlocked', 'Unlock Troops');
+    _devTroopsRefresh();
   });
 
   // Unlock Temple Tech (dev) — the same kind of toggle for every temple tech.
   document.getElementById('dev-unlock-tech').addEventListener('click', function() {
     devUnlockTech = !devUnlockTech;
+    _devUnlocksStore();
     saveTechEffectsToSession();
-    _devUnlockRefresh('dev-unlock-tech', devUnlockTech, '✔ Temple Tech Unlocked', 'Unlock Temple Tech');
+    _devTechRefresh();
   });
+
+  function _devUnlocksStore() {
+    try { sessionStorage.setItem('devUnlocks', JSON.stringify({ troops: devUnlockAll, tech: devUnlockTech })); } catch (e) {}
+  }
+  function _devTroopsRefresh() { _devUnlockRefresh('dev-unlock-troops', devUnlockAll, '✔ Troops Unlocked', 'Unlock Troops'); }
+  function _devTechRefresh()   { _devUnlockRefresh('dev-unlock-tech', devUnlockTech, '✔ Temple Tech Unlocked', 'Unlock Temple Tech'); }
+  // Still on from before a battle: show it on the buttons.
+  if (devUnlockAll)  _devTroopsRefresh();
+  if (devUnlockTech) _devTechRefresh();
 
   // Restyle a dev unlock button and redraw any open panel that shows unlocks.
   function _devUnlockRefresh(id, on, onLabel, offLabel) {
@@ -15299,6 +15313,7 @@ var _PTL_SAVE_DENY = {
   defenseGarrArcher:1, defenseGarrCavalry:1, defenseGarrMelee:1, defenseMode:1, defensePlayerArmyIdx:1,
   enemyTroops:1, enemyTroopsKilled:1, enemyXp:1,
   lastBattleResult:1, pendingTempleCaptureCity:1, replenishCityOverride:1, roadBattle:1,
+  devUnlocks:1,   // dev tool switches; never carried into a saved game
   newGameSeed:1   // never re-seed a loaded game
 };
 function _ptlSaveSlotKey(id) { return 'ptl.save.' + id; }
