@@ -1076,12 +1076,12 @@ Anchor: `function _applyBoltDamage(s, dmg, caster)` (**1 definition, 1 call site
 **Owner decision, 2026-12-28:** lightning keeps bypassing armor and every other
 modifier (consequence 1 below is a design choice, do not "fix" it), but its kills are
 credited. Damage dealt, capped at the hp the target had left, now goes to the casting
-general's `_boltKills`, even if that general has died since. `buildBattleBreakdown`
-gives it its own "Lightning" row and its own share of the enemy's losses, so Killed
-still adds up. It also feeds `_battleStats` `dealt` / `taken`, but not `hits`, which
+general's `_formationKills`, even if that general has died since. `createGeneral` now
+starts that counter at 0, so the general's melee kills, which `applyDamage` used to
+skip, count too. `buildBattleBreakdown` gives them a "General" row and their own share
+of the enemy's losses, so Killed still adds up. Lightning also feeds `_battleStats` `dealt` / `taken`, but not `hits`, which
 would skew Hit%. Generals have no XP and troops get none for lightning, so nothing new
-goes to the map. The general's *melee* kills are still uncredited: `_formationKills` is
-never initialised on a general. Guarded by `s2-19-lightning-credited`.
+goes to the map. Guarded by `s2-19-lightning-credited`.
 
 What follows is the finding as first written.
 

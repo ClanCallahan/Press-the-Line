@@ -9974,6 +9974,7 @@ function createGeneral(scene, x, y, team) {
     marchPhase: 0, isMarching: false, swingPhase: 0, isSwinging: false,
     team, kind: 'general', hp: GENERAL_HP, alive: true,
     lastAttack: 0, flashTimer: 0,
+    _formationKills: 0,   // melee and lightning; shown as the General row in the results
     bodyColor, darkColor, _bridgeJitter: 0
   };
 }
@@ -10776,14 +10777,14 @@ function popMenOf(sub) {
 // panel. Soldiers are population-based (popMenOf), HP-scaled per formation. "Killed"
 // is each side's enemy men-lost apportioned across that side's formations by their
 // _formationKills share — the same kill metric veterancy uses — so per-type killed
-// sums to the enemy's total losses. Lightning (the general's _boltKills) takes its own
-// share and gets its own row, so the troops are not credited with it.
+// sums to the enemy's total losses. The general's kills (melee and lightning) take their
+// own share and get their own row, so the troops are not credited with them.
 function buildBattleBreakdown() {
   var raw = [];
-  var sideKW = { blue:0, red:0 }, sideLost = { blue:0, red:0 }, boltKW = { blue:0, red:0 };
+  var sideKW = { blue:0, red:0 }, sideLost = { blue:0, red:0 }, genKW = { blue:0, red:0 };
   soldiers.forEach(function(s) {
     var side = (s.team === 'A') ? 'blue' : 'red';
-    if (s.kind === 'general') { boltKW[side] += s._boltKills || 0; sideKW[side] += s._boltKills || 0; return; }
+    if (s.kind === 'general') { genKW[side] += s._formationKills || 0; sideKW[side] += s._formationKills || 0; return; }
     if (!s.subtype) return;
     var menStart = popMenOf(s.subtype);
     var maxHp = s.maxHp || (s.kind === 'melee' ? MELEE_HP : s.kind === 'archer' ? ARCHER_HP : CAVALRY_HP);
@@ -10818,12 +10819,12 @@ function buildBattleBreakdown() {
     garrison:  garrisonSide ? agg(function(f) { return f.garrison; }) : null,
     garrisonSide: garrisonSide
   };
-  // The lightning row goes with the side's army, or with the garrison when it fought alone.
+  // The General row goes with the side's army, or with the garrison when it fought alone.
   ['blue', 'red'].forEach(function(side) {
-    if (!boltKW[side]) return;
+    if (!genKW[side]) return;
     var g = out[side + 'Field'];
     if (garrisonSide === side && !Object.keys(g.byClass).length) g = out.garrison;
-    g.lightning = boltKW[side] / sideKW[side] * enemyLost[side];
+    g.general = genKW[side] / sideKW[side] * enemyLost[side];
   });
   return out;
 }
@@ -10848,10 +10849,10 @@ function renderBattleBreakdown(data) {
       });
       tot.start += cd.start; tot.killed += cd.killed; tot.lost += cd.lost; tot.rem += cd.rem;
     });
-    if (ag.lightning) {
+    if (ag.general) {
       any = true;
-      tot.killed += ag.lightning;
-      rows += '<tr class="rb-class"><td>\u26a1 Lightning</td><td>\u2013</td><td>'+fmt(ag.lightning)+'</td><td>\u2013</td><td>\u2013</td></tr>';
+      tot.killed += ag.general;
+      rows += '<tr class="rb-class"><td>\u2605 General</td><td>\u2013</td><td>'+fmt(ag.general)+'</td><td>\u2013</td><td>\u2013</td></tr>';
     }
     if (!any) return '';
     rows += '<tr class="rb-total"><td>Total</td><td>'+fmt(tot.start)+'</td><td>'+fmt(tot.killed)+'</td><td>'+fmt(tot.lost)+'</td><td>'+fmt(tot.rem)+'</td></tr>';
@@ -12798,14 +12799,14 @@ function _spawnLightningStrike(x, y) {
 // ticker accumulation, and death/die() handling so a lightning kill looks
 // identical to any other kill.
 // Lightning ignores armor and every other modifier on purpose (owner rule, 2026-12-28).
-// Its damage is credited to the general who cast it; see _boltKills in buildBattleBreakdown.
+// Its damage is credited to the general who cast it; see buildBattleBreakdown.
 function _applyBoltDamage(s, dmg, caster) {
   if (!s || !s.alive || dmg <= 0) return;
   const _hpBefore = Math.max(0, s.hp);
   s.hp -= dmg;
   s._lastHitTime = scaledTime; // for walk-through: under-fire window
   const _dealt = Math.min(dmg, _hpBefore);
-  if (caster) caster._boltKills = (caster._boltKills || 0) + _dealt;
+  if (caster) caster._formationKills += _dealt;
   if (_battleStats) {   // no hits++: Hit% is for melee swings
     if (caster) _battleStats.dealt[caster.team].general += _dealt;
     _battleStats.taken[s.team][s.kind] += _dealt;

@@ -595,8 +595,8 @@ a real invariant in the code, not a design note.
   their strikes frame-order dependent.
 - **Two damage paths bypass `applyDamage` entirely.** `_applyBoltDamage`
   (lightning) and the shout push code sidestep the 13-stage pipeline — bolt kills
-  are credited to the casting general's `_boltKills` (own row in the results, no XP),
-  not to `_formationKills`. `_applyShoutPushes` also bypasses `moveUnit`, so it
+  are credited to the casting general's `_formationKills`, like that general's melee
+  kills (a "General" row in the results; generals have no XP). `_applyShoutPushes` also bypasses `moveUnit`, so it
   skips `isBlocked` — which **is** the field clamp, bundled with `inCityStrip`,
   `geoBlockedAt` and `geoImpassableWaterAt`, so one skipped call drops all four.
   The bolt path also ignores **armor**, by owner decision (2026-12-28), making `boltFromAbove` 2.5× stronger
