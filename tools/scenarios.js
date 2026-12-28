@@ -1213,6 +1213,39 @@ var SCENARIOS = [
       { name: 'it does not say Garrison', expr: '/Garrison/.test((document.querySelector(".leaflet-popup") || {}).textContent)', expect: false }
     ] },
 
+  /* ---- §2.19: lightning keeps ignoring armor (owner rule); the general is credited with its kills and his own ---- */
+  { id: 's2-19-lightning-credited', title: 'Lightning ignores armor, and the results credit the general with its kills and melee kills', covers: ['AUDIT §2.19'],
+    session: { playerSide: 'greece', armyTroops: { hoplite: 6 }, armyXp: { hoplite: XP(6, 600, 600) } },
+    local: { seenBattleBriefing: true, showCoachMarks: false },
+    url: 'line-battle.html?from=map&mapType=small&city=Sardis', waitFor: LAUNCH_AND_DEPLOY,
+    /* Force the real once-a-second roll to hit chosen units. The third victim has only
+       10 hp left, and the fourth strike lands after the player's general has died. */
+    setup: 'window.getAbilityStrengthFor = function(t, a){ return a === "boltFromAbove" ? 1 : 0; }; Math.random = function(){ return 0; };' +
+      'window.__of = function(t){ return soldiers.filter(function(s){ return s.team === t && s.kind === "melee"; }); };' +
+      'window.__gen = function(t){ return soldiers.filter(function(s){ return s.team === t && s.kind === "general"; })[0]; };' +
+      'window.__hit = function(s){ var h = s.hp; s._enemyBarUntil = scaledTime + 5000; s._boltNextRollTime = null; updateAggrFill(); s._enemyBarUntil = 0; return h - s.hp; };' +
+      'window.__res = function(){ renderBattleBreakdown(buildBattleBreakdown()); return [].map.call(document.querySelectorAll("#results-breakdown .rb-group"), function(g){' +
+      '  var o = { title: g.querySelector(".rb-group-title").textContent, bolt: null };' +
+      '  [].forEach.call(g.querySelectorAll("tbody tr"), function(r){ var n = +r.cells[2].textContent.replace(/,/g, "");' +
+      '    if (/General/.test(r.cells[0].textContent)) o.bolt = n; if (r.className === "rb-total") { o.killed = n; o.lost = +r.cells[3].textContent.replace(/,/g, ""); } }); return o; }); };' +
+      'initBattleStats(); window.__none = window.__res(); var b = window.__of("B"), a = window.__of("A");' +
+      'b[0].unitArmor = 0.75; window.__armored = window.__hit(b[0]); window.__hit(b[1]); b[2].hp = 10; window.__hit(b[2]);' +
+      'window.__gen("A").alive = false; window.__hit(b[3]); window.__hit(a[0]);' +
+      /* Then one ordinary sword blow, at a unit with 7 hp left. */
+      'window.__st = [_battleStats.dealt.A.general, _battleStats.taken.B.melee, _battleStats.hits.A.general].join(); b[4].hp = 7; b[4].unitArmor = 0; applyDamage(b[4], 5000, "A", window.__gen("A")); a[1]._formationKills = 77; window.__r = window.__res();' +
+      'window.__mine = window.__r.filter(function(g){ return /Your Army/.test(g.title); })[0]; window.__foe = window.__r.filter(function(g){ return !/Your Army/.test(g.title); })[0];',
+    checks: [
+      { name: 'an armored unit still takes the full 20',        expr: 'window.__armored', expect: 20 },
+      { name: 'no General row before any strike',               expr: 'window.__none.every(function(g){ return g.bolt === null; })', expect: true },
+      { name: 'the general gets 20+20+10+20, and 7 by sword',   expr: 'window.__gen("A")._formationKills', expect: 77 },
+      { name: 'the enemy general gets only its own strike',     expr: 'window.__gen("B")._formationKills', expect: 20 },
+      { name: 'half the kills go to the General row',           expr: 'window.__mine.bolt > 0 && Math.abs(window.__mine.bolt * 2 - window.__mine.killed) <= 1', expect: true },
+      { name: 'killed still adds up to the enemy\'s losses',    expr: 'window.__mine.killed > 0 && Math.abs(window.__mine.killed - window.__foe.lost) <= 1', expect: true },
+      { name: 'the enemy general\'s kills show on its side',    expr: 'window.__foe.bolt > 0 && window.__foe.bolt === window.__foe.killed', expect: true },
+      { name: 'troops gain no kills from it',                   expr: 'window.__of("A").reduce(function(n, s){ return n + (s._formationKills || 0); }, 0)', expect: 77 },
+      { name: 'the stats panel counts lightning, not as a hit', expr: 'window.__st', expect: '70,70,0' }
+    ] },
+
   /* ---- Small fixes: §3.10, §3.5, §2.15 ---- */
   { id: 's3-10-import-name-clamped', title: 'The title screen limits an imported save name to 20 characters', covers: ['AUDIT §3.10'],
     session: {}, url: 'index.html', waitFor: 'typeof ptlImportSave === "function"',

@@ -9974,6 +9974,7 @@ function createGeneral(scene, x, y, team) {
     marchPhase: 0, isMarching: false, swingPhase: 0, isSwinging: false,
     team, kind: 'general', hp: GENERAL_HP, alive: true,
     lastAttack: 0, flashTimer: 0,
+    _formationKills: 0,   // melee and lightning; shown as the General row in the results
     bodyColor, darkColor, _bridgeJitter: 0
   };
 }
@@ -10776,13 +10777,15 @@ function popMenOf(sub) {
 // panel. Soldiers are population-based (popMenOf), HP-scaled per formation. "Killed"
 // is each side's enemy men-lost apportioned across that side's formations by their
 // _formationKills share — the same kill metric veterancy uses — so per-type killed
-// sums to the enemy's total losses.
+// sums to the enemy's total losses. The general's kills (melee and lightning) take their
+// own share and get their own row, so the troops are not credited with them.
 function buildBattleBreakdown() {
   var raw = [];
-  var sideKW = { blue:0, red:0 }, sideLost = { blue:0, red:0 };
+  var sideKW = { blue:0, red:0 }, sideLost = { blue:0, red:0 }, genKW = { blue:0, red:0 };
   soldiers.forEach(function(s) {
-    if (s.kind === 'general' || !s.subtype) return;
     var side = (s.team === 'A') ? 'blue' : 'red';
+    if (s.kind === 'general') { genKW[side] += s._formationKills || 0; sideKW[side] += s._formationKills || 0; return; }
+    if (!s.subtype) return;
     var menStart = popMenOf(s.subtype);
     var maxHp = s.maxHp || (s.kind === 'melee' ? MELEE_HP : s.kind === 'archer' ? ARCHER_HP : CAVALRY_HP);
     var frac = s.alive ? Math.max(0, Math.min(1, (s.hp || 0) / maxHp)) : 0;
@@ -10810,12 +10813,20 @@ function buildBattleBreakdown() {
   }
   var garrisonSide = null;
   raw.forEach(function(f) { if (f.garrison) garrisonSide = f.side; });
-  return {
+  var out = {
     blueField: agg(function(f) { return f.side === 'blue' && !f.garrison; }),
     redField:  agg(function(f) { return f.side === 'red'  && !f.garrison; }),
     garrison:  garrisonSide ? agg(function(f) { return f.garrison; }) : null,
     garrisonSide: garrisonSide
   };
+  // The General row goes with the side's army, or with the garrison when it fought alone.
+  ['blue', 'red'].forEach(function(side) {
+    if (!genKW[side]) return;
+    var g = out[side + 'Field'];
+    if (garrisonSide === side && !Object.keys(g.byClass).length) g = out.garrison;
+    g.general = genKW[side] / sideKW[side] * enemyLost[side];
+  });
+  return out;
 }
 
 function renderBattleBreakdown(data) {
@@ -10838,6 +10849,11 @@ function renderBattleBreakdown(data) {
       });
       tot.start += cd.start; tot.killed += cd.killed; tot.lost += cd.lost; tot.rem += cd.rem;
     });
+    if (ag.general) {
+      any = true;
+      tot.killed += ag.general;
+      rows += '<tr class="rb-class"><td>\u2605 General</td><td>\u2013</td><td>'+fmt(ag.general)+'</td><td>\u2013</td><td>\u2013</td></tr>';
+    }
     if (!any) return '';
     rows += '<tr class="rb-total"><td>Total</td><td>'+fmt(tot.start)+'</td><td>'+fmt(tot.killed)+'</td><td>'+fmt(tot.lost)+'</td><td>'+fmt(tot.rem)+'</td></tr>';
     return '<div class="rb-group"><div class="rb-group-title '+sideClass+'">'+title+'</div>'
@@ -12782,11 +12798,19 @@ function _spawnLightningStrike(x, y) {
 // per-unit visual updates (hide rear columns, redraw spear, flash), damage
 // ticker accumulation, and death/die() handling so a lightning kill looks
 // identical to any other kill.
-function _applyBoltDamage(s, dmg) {
+// Lightning ignores armor and every other modifier on purpose (owner rule, 2026-12-28).
+// Its damage is credited to the general who cast it; see buildBattleBreakdown.
+function _applyBoltDamage(s, dmg, caster) {
   if (!s || !s.alive || dmg <= 0) return;
   const _hpBefore = Math.max(0, s.hp);
   s.hp -= dmg;
   s._lastHitTime = scaledTime; // for walk-through: under-fire window
+  const _dealt = Math.min(dmg, _hpBefore);
+  if (caster) caster._formationKills += _dealt;
+  if (_battleStats) {   // no hits++: Hit% is for melee swings
+    if (caster) _battleStats.dealt[caster.team].general += _dealt;
+    _battleStats.taken[s.team][s.kind] += _dealt;
+  }
   const maxHp = (s.maxHp != null) ? s.maxHp
     : (s.kind === 'melee' ? MELEE_HP : s.kind === 'cavalry' ? CAVALRY_HP : ARCHER_HP);
   const pct = Math.max(0, s.hp / maxHp);
@@ -13898,7 +13922,8 @@ function updateAggrFill() {
       if (Math.random() < BOLT_ROLL_CHANCE) {
         const dmg = BOLT_DAMAGE_BASE * strength;
         _spawnLightningStrike(s.container.x, s.container.y);
-        _applyBoltDamage(s, dmg);
+        // Bars linger, so the caster may have died since: do not filter on alive.
+        _applyBoltDamage(s, dmg, soldiers.find(g => g.kind === 'general' && g.team === projTeam));
       }
       s._boltNextRollTime = scaledTime + BOLT_ROLL_PERIOD_MS;
     }
