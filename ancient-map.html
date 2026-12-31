@@ -3021,6 +3021,7 @@ function troopIconSVG(sub, px) {
     a.moveSegProg = 0;
     a.moveDestCityName = destName;   // adopt city name on arrival
     a.moveDestArmyIdx  = targetArmyIdx; // merge with this army on arrival
+    a.mergeTargetUid   = ensureArmyUid(target); // followed by uid: list positions shift (AUDIT.md 2.8)
     a.moveAttackMapType = null; // clear any prior attack-on-arrival flag (re-order)
     sessionStorage.setItem('armies', JSON.stringify(armies));
     renderArmies();
@@ -3201,19 +3202,17 @@ function troopIconSVG(sub, px) {
 
       // Reroute toward moving merge target every 30 frames
       if (a.moveDestArmyIdx != null) {
-        // Levy armies follow their target by stable uid (indices shift on splice).
-        if (a.mergeTargetUid != null) {
-          var _ri = indexByUid(a.mergeTargetUid);
-          if (_ri < 0) {
-            // Origin army gone — this levy reverts to a normal idle army.
-            detachLevyFromMuster(a);
-            a.moving = false; a.moveDestArmyIdx = null;
-            changed = true; posOnly = false; continue;
-          }
-          a.moveDestArmyIdx = _ri;
+        // Every merge march follows its target by stable uid (indices shift on
+        // splice). A march from an older save has only the index: pin it now.
+        if (a.mergeTargetUid == null) a.mergeTargetUid = ensureArmyUid(armies[a.moveDestArmyIdx]);
+        var _ri = indexByUid(a.mergeTargetUid);
+        if (_ri < 0) {
+          // Target army gone — this one stops and reverts to a normal idle army.
+          detachLevyFromMuster(a);
+          a.moving = false; a.moveDestArmyIdx = null; a.mergeTargetUid = null;
+          changed = true; posOnly = false; continue;
         }
-        var target = armies[a.moveDestArmyIdx];
-        if (!target) { a.moving = false; a.moveDestArmyIdx = null; changed = true; posOnly = false; continue; }
+        a.moveDestArmyIdx = _ri;
       }
 
       // Advance along current segment
@@ -3233,7 +3232,7 @@ function troopIconSVG(sub, px) {
         if (a.moveDestArmyIdx != null) {
           var _isLevy  = (a.musterId != null);
           var _levyMid = a.musterId || null;
-          // Levies re-resolve their target by uid right before merging.
+          // Re-resolve the target by uid right before merging.
           if (a.mergeTargetUid != null) {
             var _mti = indexByUid(a.mergeTargetUid);
             a.moveDestArmyIdx = (_mti >= 0) ? _mti : null;

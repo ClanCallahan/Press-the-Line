@@ -256,6 +256,28 @@ var LAUNCH_AND_DEPLOY =
 var EA = 'JSON.parse(sessionStorage.getItem("enemyArmies"))';
 function RED(id, survived, hpRem) { return { id: id, survived: survived, kills: 100, hpRem: hpRem, hpCap: 600, garrison: false }; }
 
+/* Player armies [city, hoplites, extra fields] with merge orders; see the s2-8-* scenarios. */
+function MERGE(id, title, armies, script, checks) {
+  var AT = { Corinth: [37.94, 22.93], Athens: [38, 23.73], Thebes: [38.32, 23.32], Miletus: [37.52, 27.28], Ephesus: [37.94, 27.36], Smyrna: [38.42, 27.14] };
+  return { id: id, title: title, covers: ['AUDIT §2.8'],
+    session: { playerSide: 'greece', difficulty: 'normal', mapYear: 490, treasury: 100000, taxRate: 8, orbitAngle: 90, enemyArmies: [],
+      armies: armies.map(function (d) {
+        var a = { cityName: d[0], lat: AT[d[0]][0], lon: AT[d[0]][1], troops: { hoplite: d[1] }, xp: { hoplite: [] } };
+        Object.keys(d[2] || {}).forEach(function (k) { a[k] = d[2][k]; });
+        return a; }) },
+    local: { seenMapBriefing: true, showCoachMarks: false },
+    url: 'ancient-map.html', waitFor: 'typeof L !== "undefined" && typeof window.tickArmies === "function" && typeof window.mergeArmy === "function"',
+    setup: 'window.__l = function(){ return JSON.parse(sessionStorage.getItem("armies")); };' +
+      'window.__a = function(){ return __l().map(function(a){ return a.cityName + " " + a.troops.hoplite; }).join(", "); };' +
+      'var M, cp = L.Map.prototype.closePopup; L.Map.prototype.closePopup = function(){ M = this; return cp.apply(this, arguments); };' +
+      'window.__order = function(i, j){ window.mergeArmy(i); var hit = null;' +
+      '  M.eachLayer(function(l){ var p = l.getPopup && l.getPopup(); if (p && String(p.getContent()).indexOf("window.mergeArmy(" + j + ")") >= 0) hit = l; });' +
+      '  if (!hit) throw new Error("no marker for army " + j); hit.fire("click", { latlng: hit.getLatLng(), originalEvent: new MouseEvent("click") }); };' +
+      'window.__march = function(n){ for (var k = 0; k < 60000; k++) { var l = __l(); if (l.length <= n || !l.some(function(a){ return a.moving; })) break;' +
+      '  window.tickArmies(); if (window.isTimeRunning()) window.toggleTime(); } };' + script,
+    checks: checks };
+}
+
 /* The red three-soldier medallion the map draws for an enemy army. */
 var ENEMY_ICON = '[].find.call(document.querySelectorAll(".leaflet-marker-icon"), function(e){ return e.innerHTML.indexOf("#c84c4c") >= 0 && e.innerHTML.indexOf("ellipse") >= 0; })';
 /* AUDIT 2.17: the fall-back rule. The player is Persia, the AI is Greece (capital
@@ -1412,6 +1434,27 @@ var SCENARIOS = [
       { name: 'confirming burns the chosen temple only', expr: '__r.burned', expect: 't7' },
       { name: 'burning the last temple closes the panel', expr: '__r.last', expect: '|none' }
     ] },
+
+  /* ---- AUDIT 2.8: a marching army joins the army it was sent to, whatever happens to the list ----
+     __order sends army i to merge with army j through the real Merge button and marker click;
+     __march runs the clock until n armies are left or nobody is marching. __a() is "city troops" per army. */
+  MERGE('s2-8-merge-right-army', 'An army marching to merge still finds its target after another merge',
+    [['Corinth', 10], ['Athens', 20], ['Thebes', 5], ['Miletus', 100], ['Smyrna', 40]],
+    '__order(2, 3); __order(0, 1); __march(4); window.__mid = __a(); __march(3); window.__pop = document.getElementById("order-complete-body").textContent;',
+    [ { name: 'the other merge lands first',   expr: '__mid', expect: 'Athens 30, Thebes 5, Miletus 100, Smyrna 40' },
+      { name: 'the army joins Miletus',        expr: '__a()', expect: 'Athens 30, Miletus 105, Smyrna 40' },
+      { name: 'the announcement says Miletus', expr: '/Miletus/.test(__pop)', expect: true } ]),
+  MERGE('s2-8-merge-target-gone', 'If the target army is gone, the marching army stops and stays its own army',
+    [['Thebes', 5], ['Miletus', 100], ['Ephesus', 40], ['Smyrna', 30]],
+    '__order(0, 1); __order(1, 2); __march(0);',
+    [ { name: 'it joins nobody',             expr: '__a()', expect: 'Thebes 5, Ephesus 140, Smyrna 30' },
+      { name: 'it is no longer marching',    expr: '!!__l()[0].moving', expect: false },
+      { name: 'it can be sent on to another army', expr: '__order(0, 2); __march(2); __a()', expect: 'Ephesus 140, Smyrna 35' } ]),
+  /* A save taken mid-march before this fix holds only the list position. */
+  MERGE('s2-8-merge-older-save', 'A merge march from an older save still arrives',
+    [['Thebes', 5, { moving: true, movePath: [[38.32, 23.32], [37.52, 27.28]], moveWpIdx: 0, moveSegProg: 0, moveDestCityName: 'Miletus', moveDestArmyIdx: 1 }], ['Miletus', 100], ['Smyrna', 40]],
+    '__march(2);',
+    [ { name: 'the army joins Miletus', expr: '__a()', expect: 'Miletus 105, Smyrna 40' } ]),
 
   /* ---- §2.17: AI armies judge the balance of power around them ---- */
   FALLBACK('ai-fallback-3-to-1', 'Outnumbered 3 to 1, an AI army falls back one city toward its capital',

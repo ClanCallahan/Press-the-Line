@@ -583,23 +583,28 @@ that stage the key without reaching a battle. `window.attackFromArmy` is exactly
 such a path: it stages handoff keys on **mode entry**, not on commit, so
 entering attack mode and cancelling leaves them set.
 
-### 2.7 Every extra troop shares the last formation slot
-**CONFIRMED.** `line-battle.html`
-Anchor: `ss[Math.min(i, ss.length - 1)]`
+### 2.7 ~~Every extra troop shares the last formation slot~~
+**WITHDRAWN 2026-12-30.** There are never extra troops. The owner caught it with
+screenshots of evenly spaced lines; see the seventh pass in §7.
 
-`_assignSlots` clamps the slot index. When the selection is larger than the
-generated slot list, every surplus soldier is assigned the same final slot and
-they stack on one point.
+### 2.8 A marching army could merge into the wrong army
+**FIXED 2026-12-30, after being reproduced in a browser.** `ancient-map.html`
+Anchors: `function startArmyMerge` and `a.mergeTargetUid = ensureArmyUid`
 
-### 2.8 Split armies carry no `uid`
-**CONFIRMED.** `ancient-map.html`
-Anchors: `var detach = { cityName: srcArmy.cityName` and
-`function ensureArmyUid(a)`
+A merge order stored only the target's position in `armies`. Any `splice` (another
+merge, a battle loss, a disband, desertion) shifts those positions, so the army
+could arrive and join a stranger: 5 units reaching Miletus joined Smyrna. Every
+merge march now follows `mergeTargetUid`, as levies already did; a march from an
+older save is pinned to a uid on its first tick. If the target is gone, the army
+stops where it is and stays its own army. Guarded by `s2-8-merge-right-army`,
+`s2-8-merge-target-gone` and `s2-8-merge-older-save`.
 
-`splitArmyTroops` builds `{ cityName, lat, lon, troops, xp }` with no `uid`, and
-`confirmSplitArmy` pushes it straight into `armies`. A repair helper,
-`ensureArmyUid`, exists — with **exactly one caller**, on the levy path — so it
-is not wired into the split path it would fix.
+**Corrected:** this entry used to say split armies carry no `uid`. True, but harmless:
+every reader calls `ensureArmyUid` on the army it needs to track.
+
+**OPEN, reproduced 2026-12-30:** the march heads for the city where the target stood when
+the order was given. If the target has since marched away, the arriving army still
+joins it, however far off it is. Not fixed: needs an owner decision.
 
 ### 2.9 `burnTemple` is free, instant and unconfirmed
 **FIXED 2026-12-27** by a confirmation in the temple's own row (`_burnTid`,
@@ -2311,6 +2316,16 @@ earlier drafts leaned on "no `aiSalaryArrears` key exists" to conclude the AI ha
 no upkeep at all. The upkeep was there; only the arrears bookkeeping was missing.
 A missing name tells you a *mechanism* is not implemented the way the player's is,
 never that the *effect* does not happen.
+
+**Seventh pass, 2026-12-30.** Two "CONFIRMED" entries, one caught by the owner:
+
+| Claim | Verdict |
+|---|---|
+| Every extra troop shares the last formation slot (§2.7, battle) | **WRONG** — `_assignSlots`'s clamp can never act. `_commitFormLineToSelection` asks `_slotsAlongLine` for exactly as many slots as there are troops. Run with 1 to 60 troops: every one got its own spot. |
+| Split armies lacking a `uid` is a defect (§2.8, map) | **HARMLESS** — the uid is assigned when needed. The real bug was next to it: ordinary merges did not use uids at all. |
+
+Same mistake as before: a defensive clamp was read as proof that the case it guards
+against happens. "CONFIRMED" here meant the line exists, not that anyone ran it.
 
 
 ### Pass 6 (2026-12-26, axis 5) — four `CLAUDE.md` claims corrected
