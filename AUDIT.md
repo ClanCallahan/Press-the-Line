@@ -605,9 +605,12 @@ every reader calls `ensureArmyUid` on the army it needs to track.
 **Also fixed 2026-12-30, by owner decision:** the arriving army used to join its target
 at any distance if the target had marched away. Now armies join only where they meet
 (`armiesMeet`), and a merge march follows its target (`followMergeTarget`). If the
-target is attacking a city, the army goes as far as friendly roads allow and waits. Two
-armies sent to join each other meet: the one with the lower uid stands still. Levies
-follow the same rules. Guarded by the four `s2-8-chase-*` scenarios.
+target is attacking a city, the army goes as far as friendly roads allow. Once it can
+get no closer it stops, and a popup pauses the game: "Army is blocked from merging, issue
+new orders." (`haltBlockedMerge`, owner's wording, 2026-12-31). Armies sent to join each
+other all head for the player city nearest the middle of the road between them
+(`halfwayCity`, kept as `mergeRally`); whoever gets there first waits. Levies follow the
+same rules. Guarded by the five `s2-8-chase-*` scenarios.
 
 ### 2.9 `burnTemple` is free, instant and unconfirmed
 **FIXED 2026-12-27** by a confirmation in the temple's own row (`_burnTid`,

@@ -2984,19 +2984,60 @@ function troopIconSVG(sub, px) {
   function mergeMarchWaiting(a) {
     return !!a.movePath && (a.moveWpIdx || 0) >= a.movePath.length - 1;
   }
+  function cityAtKey(k) {
+    return Object.keys(CITY_COORDS).filter(function(n) { return CITY_COORDS[n] === k; })[0] || null;
+  }
+  // The player city nearest the middle of the road between two armies: one on the
+  // road itself if there is any, else the one closest to its midpoint.
+  function halfwayCity(a, b) {
+    var mine = playerSide === 'greece' ? 'G' : 'P';
+    var keys = findArmyPathKeys(nearestOpenNodeKey(a.lat, a.lon), nearestOpenNodeKey(b.lat, b.lon));
+    if (!keys) return null;
+    var pts = [[a.lat, a.lon]].concat(keys.map(keyToLatLon), [[b.lat, b.lon]]);
+    var at = [0];
+    for (var i = 1; i < pts.length; i++) {
+      at.push(at[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+    }
+    var mid = at[at.length - 1] / 2, best = null, bestD = Infinity;
+    keys.forEach(function(k, n) {
+      var d = Math.abs(at[n + 1] - mid);
+      if (factionLookup[k] === mine && d < bestD) { bestD = d; best = k; }
+    });
+    if (!best) {
+      var s = 1;
+      while (s < pts.length - 1 && at[s] < mid) s++;
+      var f = (mid - at[s - 1]) / ((at[s] - at[s - 1]) || 1);
+      var mLat = pts[s - 1][0] + (pts[s][0] - pts[s - 1][0]) * f, mLon = pts[s - 1][1] + (pts[s][1] - pts[s - 1][1]) * f;
+      Object.keys(factionLookup).forEach(function(k) {
+        if (factionLookup[k] !== mine) return;
+        var p = k.split(','), d = Math.hypot(mLat - parseFloat(p[0]), mLon - parseFloat(p[1]));
+        if (d < bestD) { bestD = d; best = k; }
+      });
+    }
+    if (!best) return null;
+    var bp = best.split(',');
+    return { lat: parseFloat(bp[0]), lon: parseFloat(bp[1]), city: cityAtKey(best) };
+  }
   // Where to head to meet `target`: the end of its march, or where it stands.
-  // Armies sent to join each other would swap places for ever, so the one with
-  // the lowest uid stands still (null) and the other comes to it.
+  // Armies sent to join each other all head for one city halfway (`mergeRally`,
+  // kept on each of them so it does not drift while they march).
   function mergeMeetingPoint(a, target) {
-    var chain = [a], t = target;
-    while (t.moving && t.moveDestArmyIdx != null && !mergeMarchWaiting(t)) {
+    var mine = playerSide === 'greece' ? 'G' : 'P', chain = [a], t = target;
+    while (t.moving && t.moveDestArmyIdx != null) {
       chain.push(t);
       var next = (t.mergeTargetUid != null) ? armies[indexByUid(t.mergeTargetUid)] : armies[t.moveDestArmyIdx];
       if (!next) break;
       var at = chain.indexOf(next);
       if (at >= 0) {
-        var holder = chain.slice(at).reduce(function(x, y) { return ensureArmyUid(y) < ensureArmyUid(x) ? y : x; });
-        return holder === a ? null : { lat: holder.lat, lon: holder.lon, city: null };
+        var ring = chain.slice(at), rally = ring[0].mergeRally;
+        var agreed = rally && factionLookup[rally.lat + ',' + rally.lon] === mine && ring.every(function(m) {
+          return m.mergeRally && m.mergeRally.lat === rally.lat && m.mergeRally.lon === rally.lon;
+        });
+        if (!agreed) {
+          rally = halfwayCity(ring[0], ring[1]);
+          ring.forEach(function(m) { m.mergeRally = rally; });
+        }
+        return rally || { lat: target.lat, lon: target.lon, city: null };
       }
       t = next;
     }
@@ -3020,7 +3061,7 @@ function troopIconSVG(sub, px) {
   }
   // Point army `a` along the roads at `dest`. When it cannot get there (the target
   // is off to attack an enemy city), it goes as far along the target's route as it
-  // can and waits. Returns false, changing nothing, if there is no route at all.
+  // can. Returns false, changing nothing, if it cannot get any closer.
   function routeMergeMarch(a, target, dest) {
     var fromKey = nearestOpenNodeKey(a.lat, a.lon);
     var destKey = dest.lat + ',' + dest.lon;
@@ -3035,10 +3076,8 @@ function troopIconSVG(sub, px) {
     // Walk from here onto the road, and off it again to an army halted in the field.
     if (wps.length < 2 || Math.hypot(first[0] - a.lat, first[1] - a.lon) > 0.005) wps.unshift([a.lat, a.lon]);
     if (reached && Math.hypot(last[0] - dest.lat, last[1] - dest.lon) > 0.005) wps.push([dest.lat, dest.lon]);
-    var end = reached ? dest : { lat: last[0], lon: last[1], city: null };
-    if (!reached) {
-      Object.keys(CITY_COORDS).forEach(function(n) { if (CITY_COORDS[n] === keys[keys.length - 1]) end.city = n; });
-    }
+    var end = reached ? dest : { lat: last[0], lon: last[1], city: cityAtKey(keys[keys.length - 1]) };
+    if (!reached && armiesMeet(a, end)) return false;
     a.moving = true;
     a.movePath = wps;
     a.moveCityKeys = keys.slice(); // for revolt-blocking
@@ -3050,25 +3089,34 @@ function troopIconSVG(sub, px) {
     return true;
   }
   // Re-aim a merge march when its target is heading somewhere new. Returns true if
-  // the route changed. A destination with no route is retried when the year turns.
+  // the route changed, 'blocked' if the army cannot get any closer to its target.
   var _chaseTried = {};
   function followMergeTarget(a, target) {
     var dest = mergeMeetingPoint(a, target);
-    if (!dest) { // stand still and let the other army come
-      if (mergeMarchWaiting(a)) return false;
-      a.movePath = [[a.lat, a.lon], [a.lat, a.lon]];
-      a.moveCityKeys = null;
-      a.moveWpIdx = 1; a.moveSegProg = 0;
-      a.moveDestCityName = null; a.moveDestLat = null; a.moveDestLon = null;
-      return true;
-    }
     var end = a.movePath[a.movePath.length - 1];
     if (Math.hypot(end[0] - dest.lat, end[1] - dest.lon) < 0.05) return false;
-    var tried = dest.lat + ',' + dest.lon + '@' + sessionStorage.getItem('mapYear');
     var uid = ensureArmyUid(a);
-    if (_chaseTried[uid] === tried) return false;
+    var tried = dest.lat + ',' + dest.lon + '@' + sessionStorage.getItem('mapYear');
+    if (_chaseTried[uid] === tried) return mergeMarchWaiting(a) ? 'blocked' : false;
     _chaseTried[uid] = tried;
-    return routeMergeMarch(a, target, dest);
+    return routeMergeMarch(a, target, dest) || 'blocked';
+  }
+  // Cut off from its target: the army stops where it is and the player is told.
+  function haltBlockedMerge(a) {
+    if (mergeMarchWaiting(a) && a.moveDestCityName) a.cityName = a.moveDestCityName;
+    detachLevyFromMuster(a);
+    a.moving = false; a.movePath = null; a.moveCityKeys = null;
+    a.moveWpIdx = 0; a.moveSegProg = 0;
+    a.moveDestCityName = null; a.moveDestLat = null; a.moveDestLon = null;
+    a.moveDestArmyIdx = null; a.mergeTargetUid = null; a.mergeRally = null;
+    sessionStorage.setItem('armies', JSON.stringify(armies));
+    renderArmies();
+    renderRoutes();
+    announceBlockedMerge(a);
+  }
+  function announceBlockedMerge(a) {
+    if (window.isTimeRunning && window.isTimeRunning()) window.toggleTime();
+    window.showOrderCompletePopup(a, 'blocked');
   }
 
   // Start an army moving toward another army (merge when they meet)
@@ -3095,18 +3143,13 @@ function troopIconSVG(sub, px) {
       return;
     }
 
-    var dest = mergeMeetingPoint(a, target);
-    if (dest) {
-      if (!routeMergeMarch(a, target, dest)) return;
-    } else { // the target is already coming here: wait for it
-      a.moving = true;
-      a.movePath = [[a.lat, a.lon], [a.lat, a.lon]];
-      a.moveWpIdx = 0;
-      followMergeTarget(a, target);
-    }
+    a.mergeRally = null; // a new order: agree a new halfway city if they are to meet
+    if (!routeMergeMarch(a, target, mergeMeetingPoint(a, target))) { announceBlockedMerge(a); return; }
     a.moveDestArmyIdx  = targetArmyIdx; // merge with this army when they meet
     a.mergeTargetUid   = ensureArmyUid(target); // followed by uid: list positions shift (AUDIT.md 2.8)
     a.moveAttackMapType = null; // clear any prior attack-on-arrival flag (re-order)
+    // Sent to join each other: turn the other army toward the halfway city now too.
+    if (a.mergeRally && target.movePath) followMergeTarget(target, a);
     sessionStorage.setItem('armies', JSON.stringify(armies));
     renderArmies();
     renderRoutes();
@@ -3124,7 +3167,10 @@ function troopIconSVG(sub, px) {
     var where = (army && army.cityName) ? army.cityName : 'the field';
     var titleEl = document.getElementById('order-complete-title');
     var bodyEl  = document.getElementById('order-complete-body');
-    if (kind === 'merge' && army && army.moving && army.moveDestCityName) {
+    if (kind === 'blocked') {
+      if (titleEl) titleEl.textContent = 'Merge Blocked';
+      if (bodyEl)  bodyEl.textContent = 'Army is blocked from merging, issue new orders.';
+    } else if (kind === 'merge' && army && army.moving && army.moveDestCityName) {
       where = cityDisplayName(army.moveDestCityName);
       if (titleEl) titleEl.textContent = 'Armies Merged';
       if (bodyEl)  bodyEl.innerHTML = 'Your forces have joined on the road to <b></b>.';
@@ -3303,9 +3349,11 @@ function troopIconSVG(sub, px) {
         a.moveDestArmyIdx = _ri;
         met = armiesMeet(a, armies[_ri]);
         if (!met) {
-          if (followMergeTarget(a, armies[_ri])) { wp = a.movePath; changed = true; posOnly = false; }
+          var turned = followMergeTarget(a, armies[_ri]);
+          if (turned === 'blocked') { haltBlockedMerge(a); return; } // halt this tick; the popup owns what happens next
+          if (turned) { wp = a.movePath; changed = true; posOnly = false; }
           if (mergeMarchWaiting(a)) {
-            // As close as it can get: wait here, order intact, until the target moves.
+            // First to the meeting place: the target is on its way here.
             if (a.moveDestCityName && a.cityName !== a.moveDestCityName) { a.cityName = a.moveDestCityName; changed = true; posOnly = false; }
             continue;
           }
@@ -3347,6 +3395,16 @@ function troopIconSVG(sub, px) {
             });
             armies.splice(i, 1);
             mergeSurvivor = mergeTarget;
+            // It was marching to join this army: finish as a plain move to their halfway city.
+            if (mergeTarget.moving && mergeTarget.moveDestArmyIdx != null && mergeTarget.mergeTargetUid === a.uid) {
+              mergeTarget.moveDestArmyIdx = null; mergeTarget.mergeTargetUid = null; mergeTarget.mergeRally = null;
+              var _mEnd = mergeTarget.movePath[mergeTarget.movePath.length - 1];
+              if (armiesMeet(mergeTarget, { lat: _mEnd[0], lon: _mEnd[1] })) {
+                mergeTarget.lat = _mEnd[0]; mergeTarget.lon = _mEnd[1];
+                mergeTarget.cityName = mergeTarget.moveDestCityName || mergeTarget.cityName;
+                mergeTarget.moving = false; mergeTarget.movePath = null; mergeTarget.moveCityKeys = null;
+              }
+            }
           } else if (_isLevy) {
             // Origin army gone — this levy simply settles where it is.
             detachLevyFromMuster(a);
