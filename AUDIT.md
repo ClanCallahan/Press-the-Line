@@ -605,6 +605,7 @@ every reader calls `ensureArmyUid` on the army it needs to track.
 **OPEN, reproduced 2026-12-30:** the march heads for the city where the target stood when
 the order was given. If the target has since marched away, the arriving army still
 joins it, however far off it is. Not fixed: needs an owner decision.
+
 ### 2.9 `burnTemple` is free, instant and unconfirmed
 **FIXED 2026-12-27** by a confirmation in the temple's own row (`_burnTid`,
 `templeBurnConfirm`). Burning stays free and instant once confirmed: owner's choice.
