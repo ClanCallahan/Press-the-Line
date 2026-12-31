@@ -2952,15 +2952,24 @@ function troopIconSVG(sub, px) {
     a.needsReplenishReport = false; // redirected into an attack — cancels the arrival replenish report
     if (a.musterId) detachLevyFromMuster(a); // redirected away from its muster
     // Record where this army set out from, so a Retreat at the gates can march it back.
-    a.attackOriginCity = a.cityName || null;
-    a.attackOriginLat  = a.lat;
-    a.attackOriginLon  = a.lon;
     var fromKey = nearestNodeKey(a.lat, a.lon);
     var toKey   = cityLat + ',' + cityLon;
     if (!adjacency[toKey]) toKey = nearestNodeKey(cityLat, cityLon);
-    var pathKeys = findArmyPathToEnemy(fromKey, toKey);
+    // Already outside this very city: the road in is the one it came by.
+    var outside = fromKey === toKey;
+    var pathKeys = findArmyPathToEnemy(outside ? nearestOpenNodeKey(a.lat, a.lon) : fromKey, toKey);
     if (!pathKeys) return;
-    var waypoints = keysToWaypoints(pathKeys);
+    var waypoints = outside ? [[a.lat, a.lon], keyToLatLon(toKey)] : keysToWaypoints(pathKeys);
+    var home = { name: a.cityName || null, lat: a.lat, lon: a.lon };
+    if (outside) {
+      // Retreat goes back to where the first march set out from, not to these gates.
+      home = (a.attackOriginCity && a.attackOriginLat != null)
+        ? { name: a.attackOriginCity, lat: a.attackOriginLat, lon: a.attackOriginLon }
+        : (nearestRoadCity(a.lat, a.lon, playerSide === 'greece' ? 'G' : 'P', null) || home);
+    }
+    a.attackOriginCity = home.name;
+    a.attackOriginLat  = home.lat;
+    a.attackOriginLon  = home.lon;
     a.moving = true;
     a.movePath = waypoints;
     a.moveCityKeys = pathKeys.slice(); // node-key list (cities + junctions) for revolt-blocking
@@ -2972,6 +2981,16 @@ function troopIconSVG(sub, px) {
     a.moveDestArmyIdx = null;
     a.moveAttackMapType = cityMapType; // signals attack-on-arrival
     a.attackWait = false;
+    // At the gates already: no march to wait for, so brief at once.
+    if (outside && Math.hypot(a.lat - cityLat, a.lon - cityLon) < 0.15) {
+      a.lat = cityLat; a.lon = cityLon;
+      a.cityName = cityName;
+      a.moving = false; a.movePath = null;
+      a.attackCityKeys = pathKeys; a.moveCityKeys = null;
+      a.moveAttackMapType = null;
+      if (window.isTimeRunning && window.isTimeRunning()) window.toggleTime();
+      showCityAttackPanel(armyIdx, cityName, cityMapType, a.attackOriginCity, a.attackOriginLat, a.attackOriginLon);
+    }
     sessionStorage.setItem('armies', JSON.stringify(armies));
     renderArmies();
     renderRoutes();
@@ -3392,11 +3411,12 @@ function troopIconSVG(sub, px) {
         }
       }
 
-      // Told to wait outside an enemy city: hold until an army joins it, or none is coming.
+      // Told to wait outside an enemy city: hold until an army joins it. 'join' means one
+      // was already on its way, so it goes on alone if that army stops coming.
       if (a.attackWait && a.moveAttackMapType != null) {
         if (factionLookup[a.moveDestLat + ',' + a.moveDestLon] === (playerSide === 'greece' ? 'G' : 'P')) {
           a.moveAttackMapType = null; // taken meanwhile: just march in
-        } else if (reinforcementsComing(a)) {
+        } else if (a.attackWait !== 'join' || reinforcementsComing(a)) {
           continue;
         }
         a.attackWait = false;
@@ -6918,6 +6938,8 @@ function troopIconSVG(sub, px) {
     visited[start] = true;
     var queue = [start];
     var result = {}; // de-duplicated enemy city keys
+    // An army standing at an enemy city's gates may attack that city.
+    if (factionLookup[start] && factionLookup[start] !== playerFaction) result[start] = true;
     while (queue.length) {
       var cur = queue.shift();
       (adjacency[cur] || []).forEach(function(nk) {
@@ -10515,12 +10537,10 @@ function troopIconSVG(sub, px) {
     panel.dataset.originCity = (originCity != null) ? originCity : '';
     panel.dataset.originLat  = (originLat  != null) ? originLat  : '';
     panel.dataset.originLon  = (originLon  != null) ? originLon  : '';
-    // Only worth waiting if another army is on its way to join this one.
-    document.getElementById('btn-cityatk-wait').style.display = reinforcementsComing(a) ? '' : 'none';
     panel.style.display = 'flex';
   }
-  // Wait Here: hold just short of the enemy gates until the army on its way has joined,
-  // then march up and brief again (tickArmies clears `attackWait`).
+  // Wait Here: hold just short of the enemy gates until another army has joined, then
+  // march up and brief again (tickArmies clears `attackWait`), or until new orders.
   window.doCityWait = function() {
     var panel = document.getElementById('cityatk-panel');
     var a = armies[parseInt(panel.dataset.armyIdx, 10)];
@@ -10542,7 +10562,7 @@ function troopIconSVG(sub, px) {
     a.moveDestLat = gate[0];
     a.moveDestLon = gate[1];
     a.moveAttackMapType = panel.dataset.mapType;
-    a.attackWait = true;
+    a.attackWait = reinforcementsComing(a) ? 'join' : 'orders';
     a.cityName = a.attackOriginCity || a.cityName; // it is not in the enemy city
     panel.style.display = 'none';
     sessionStorage.setItem('armies', JSON.stringify(armies));
@@ -16428,6 +16448,7 @@ body.ptl-tut-allow-gods .temple-build-btn:not(.cant-afford){
   animation:ptlTimeGlow 1.15s ease-in-out infinite; border-radius:6px;
 }
 /* During the Sardis assault briefing, keep only Launch live — grey Retreat. */
+body.ptl-tut-gated #btn-cityatk-wait,
 body.ptl-tut-gated #btn-cityatk-retreat{
   pointer-events:none !important; opacity:.4 !important; filter:grayscale(1);
 }

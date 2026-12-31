@@ -611,10 +611,12 @@ the army stop, and a popup pauses the game: "Army is blocked from merging, issue
 orders." (`haltBlockedMerge`; owner's rule and wording, 2026-12-31). Armies sent to join each
 other all head for the player city nearest the middle of the road between them
 (`halfwayCity`, kept as `mergeRally`); whoever gets there first waits. Levies follow the
-same rules. An attacker that reaches the city first can hold just outside it with "Wait
-Here" (`doCityWait`, `attackWait`), offered only while an army is on its way to join; the
-briefing opens again once one has joined or none is coming. Guarded by the
-`s2-8-chase-*` and `s2-8-wait-here*` scenarios.
+same rules. An attacker can hold just outside the city with "Wait
+Here" (`doCityWait`, `attackWait`), always offered (owner, 2026-12-31). The briefing opens
+again once another army has joined it. If one was already on its way when it was told to
+wait and stops coming, it goes on alone; otherwise it holds until new orders. An army
+outside an enemy city can be ordered to attack that city and is briefed at once. Guarded
+by the `s2-8-chase-*`, `s2-8-wait-here*` and `s2-8-attack-from-gates` scenarios.
 
 ### 2.9 `burnTemple` is free, instant and unconfirmed
 **FIXED 2026-12-27** by a confirmation in the temple's own row (`_burnTid`,
