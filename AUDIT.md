@@ -1241,6 +1241,23 @@ Persian-held cities rise, so this affects a Persian player.
 accept a city that is neutral.
 
 
+### 2.24 To revisit: the AI's orders during combat, archers first
+**OPEN, owner follow-up (2026-12-31). Read in the code, not measured.** `line-battle.html`
+Anchors: `_aiAssignMoveGroup(`, `function _aiManageBlockingLine`, `skirmishB`,
+`_aiState.rangedReformBehind`
+
+The owner wants to come back to how the AI orders its troops in battle. The known gap
+is archers. Every move order the AI gives (flanks, cavalry intercept, general screen,
+breach, melee concentration, blocking line) picks only cavalry or melee. Archers get
+army-wide behaviour only: the global order, the skirmish stance, and one "fall back
+behind the melee line" switch after losing a ranged duel. They are never sent to a
+place, spread out, or pulled away from one threat.
+
+The player's archers have obeyed orders under fire since §2.18 was fixed, so the player
+can now reposition mid-fight and the AI cannot. Before designing anything, measure it in
+a running battle, and review the other AI orders at the same time. Get the owner's OK on
+the behaviour first.
+
 ## 3. S3 — fragile
 
 ### 3.1 The defence-win blue report is nested inside the enemy-index guard
@@ -2386,6 +2403,8 @@ and shout slotting). Sixteen beats in total.
 ---
 
 ## 8. The audit plan
+
+**Come back to:** the AI's orders during combat, archers first (§2.24, owner request).
 
 Agreed with the owner on 2026-12-25. Five phases, each with an exit criterion.
 **Fixing is phase 3** — the register is not trustworthy enough to fix from until
