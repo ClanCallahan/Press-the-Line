@@ -330,8 +330,10 @@ finish.
 - **slot group** — `mg.slots` (a `Map<soldier, {x,y,facing}>`) + per-soldier
   `_lineDone`, used by Form-a-Line and by the AI's blocking line.
 
-`getMoveTarget(s)` returns null for generals, routing units, and **engaged
-units** — that last one is what implements "engaged melee remain engaged".
+`getMoveTarget(s)` returns null for generals, routing units, and **melee and cavalry
+in a fight** (`_orderBusy`). Archers follow orders while they shoot (owner rule,
+2026-12-31, `AUDIT.md` §2.18); only the flee reflex comes first. Use `_orderBusy`, not
+`isEngaged`, in any new move-order code.
 
 Four movement-target sources, in the order the loop consults them: move order →
 follow-general → formation slot → nearest enemy / order-driven advance. **Only
@@ -589,8 +591,8 @@ a real invariant in the code, not a design note.
   open air** (contact is at 21–37 px). Archers test centre against their *shoot*
   range — 210 px, **420 for slingers**, up to 630 buffed — so an archer is
   "engaged" from across a 400 px no-man's land. The flag has ~50 readers that
-  cannot tell which meaning they got, and `getMoveTarget` is **not**
-  kind-filtered, so a move order to archers is largely inoperative. See
+  cannot tell which meaning they got. Move orders are the exception: they ask
+  `_orderBusy`, which never counts an archer as busy (fixed 2026-12-31). See
   `AUDIT.md` §2.18; the `cd-ready out-of-range` counter exists to measure it and
   the cavalry half of the fix was never applied.
 - **Damage is applied in two different ways.** Melee queues hits into `_hits` and

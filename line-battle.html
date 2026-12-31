@@ -4181,6 +4181,7 @@ function isSkirmishing(s) {
   if (!s || !s.alive || !_skirmishEligible(s)) return false;
   if (s.isRouting || s.isFollowing) return false;
   if (s._moveGroup && s._moveGroup.path && s._moveGroup.path.length) return false;
+  if (s._moveGroup && s._moveGroup.slots && !s._lineDone) return false;   // still walking to its Form-a-Line spot
   return s.team === 'A' ? skirmishOrderA : skirmishB;
 }
 
@@ -15939,16 +15940,22 @@ function _detachFromLine(s) {
   s.formationGroup = null;
 }
 
+// Is this unit tied up in a fight, so it can't take or keep a move order? For
+// melee and cavalry that is isEngaged. For archers isEngaged only means "an enemy
+// is in shooting range", and they can walk and shoot, so it never blocks an order
+// (owner rule; AUDIT.md 2.18). updateArcher's flee reflex still comes first.
+function _orderBusy(s) { return s.isEngaged && s.kind !== 'archer'; }
+
 // Per-soldier move target. Each selected soldier carries an _moveGroup
 // (shared object holding the immutable path + the soldier set) and its OWN
 // progress index `_movePathIdx`, so units advance the path independently and
-// never wait for the group to gather. Returns null for general/routing/engaged
-// soldiers, soldiers with no group, or soldiers that have finished the path.
+// never wait for the group to gather. Returns null for general/routing soldiers,
+// melee and cavalry in a fight, soldiers with no group, or soldiers that have finished the path.
 function getMoveTarget(s) {
   if (!s || !s.alive || !s.container?.active) return null;
   if (s.kind === 'general') return null;
   if (s.isRouting) return null;
-  if (s.isEngaged) return null;
+  if (_orderBusy(s)) return null;
   const mg = s._moveGroup;
   if (!mg) return null;
   if (mg.slots) {                              // form-line order: per-soldier slot target
@@ -15995,7 +16002,7 @@ function _advanceMoveGroupPaths() {
       if (!s.alive || !s.container?.active) continue;
       if (s._lineDone) continue;
       if (s.isRouting) continue;
-      if (s.isEngaged) { s._lineDone = true; s._orderOverride = 'hold'; continue; } // fight in place
+      if (_orderBusy(s)) { s._lineDone = true; s._orderOverride = 'hold'; continue; } // fight in place
       const sl = mg.slots.get(s);
       if (!sl) { s._lineDone = true; continue; }
       if (Math.hypot(sl.x - s.container.x, sl.y - s.container.y) < LINE_FORM_REACH) {
@@ -16007,7 +16014,7 @@ function _advanceMoveGroupPaths() {
     }
     if (!mg.path || mg.path.length === 0) continue;
     if (!s.alive || !s.container?.active) continue;
-    if (s.isEngaged) { _leaveMoveOrder(s, mg); continue; }  // entered combat → drop out
+    if (_orderBusy(s)) { _leaveMoveOrder(s, mg); continue; }  // entered combat → drop out
     if (s.isRouting) continue;                              // fleeing → hold, resume later
     const reach = _waypointReachFor(mg);
     let idx = s._movePathIdx || 0;
@@ -16236,7 +16243,7 @@ function _commitMovePathToSelection(path) {
     // and would otherwise stall the order from ever completing.
     const eligible = [];
     for (const s of _moveOrderSelectedSoldiers) {
-      if (s.alive && s.container?.active && !s.isEngaged) eligible.push(s);
+      if (s.alive && s.container?.active && !_orderBusy(s)) eligible.push(s);
     }
     if (eligible.length > 0) {
       // Create a fresh move group shared by all eligible soldiers
@@ -16352,7 +16359,7 @@ function _commitFormLineToSelection(path) {
   if (sel && sel.size > 0 && path && path.length >= 1) {
     for (const s of sel) { if (s._moveGroup && s._moveGroup.soldiers) s._moveGroup.soldiers.delete(s); }
     const elig = [];
-    for (const s of sel) { if (s.alive && s.container?.active && !s.isEngaged) elig.push(s); }
+    for (const s of sel) { if (s.alive && s.container?.active && !_orderBusy(s)) elig.push(s); }
     if (elig.length > 0) {
       const enemyTeam = elig[0].team === 'A' ? 'B' : 'A';
       const sgn = _enemySideSign(path, enemyTeam);   // face the side with more enemies

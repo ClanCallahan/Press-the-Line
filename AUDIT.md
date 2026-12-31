@@ -1022,7 +1022,16 @@ the producer. It needs a play-test either way, since it switches on a doctrine
 branch that has effectively never run.
 
 ### 2.18 `isEngaged` means three incompatible things and ~50 readers cannot tell which
-**CONFIRMED — MEASURED 2026-12-26 (axis 3). New.** `line-battle.html`
+**PARTLY FIXED 2026-12-31: archers now follow move orders. The rest is CONFIRMED, measured 2026-12-26 (axis 3).** `line-battle.html`
+
+*Fixed (owner rule: archers obey and shoot, but still flee a close enemy).* Being in
+shooting range no longer blocks, cancels or finishes an archer's order. The five
+move-order sites ask `_orderBusy(s)`, which is `isEngaged` for melee and cavalry and
+never true for archers. `isSkirmishing` also ignored Form a Line for ranged units (it
+only recognised path orders); it now waits until they reach their spot. The flag still
+has three meanings and every other reader is unchanged. Guarded by the `s2-18-*`
+scenarios. The two archer bullets below describe the old behaviour.
+
 Anchors: `s.isEngaged = (_meleeEdgeDist <= _engageThreshold)` (melee),
 `s.isEngaged = (nearDist <= shootRange)` (archer),
 `s.isEngaged = (nearDist <= CAVALRY_RANGE)` (cavalry) — **5 writes, 3 meanings**
