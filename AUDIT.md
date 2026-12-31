@@ -602,9 +602,21 @@ stops where it is and stays its own army. Guarded by `s2-8-merge-right-army`,
 **Corrected:** this entry used to say split armies carry no `uid`. True, but harmless:
 every reader calls `ensureArmyUid` on the army it needs to track.
 
-**OPEN, reproduced 2026-12-30:** the march heads for the city where the target stood when
-the order was given. If the target has since marched away, the arriving army still
-joins it, however far off it is. Not fixed: needs an owner decision.
+**Also fixed 2026-12-30, by owner decision:** the arriving army used to join its target
+at any distance if the target had marched away. Now armies join only where they meet
+(`armiesMeet`), and a merge march follows its target (`followMergeTarget`). A
+target attacking a city is followed down the contested (purple) road, to just short of
+the enemy gates (`contestedLeg`). Only when enemy cities cut every road between them does
+the army stop, and a popup pauses the game: "Army is blocked from merging, issue new
+orders." (`haltBlockedMerge`; owner's rule and wording, 2026-12-31). Armies sent to join each
+other all head for the player city nearest the middle of the road between them
+(`halfwayCity`, kept as `mergeRally`); whoever gets there first waits. Levies follow the
+same rules. An attacker can hold just outside the city with "Wait
+Here" (`doCityWait`, `attackWait`), always offered (owner, 2026-12-31). The briefing opens
+again once another army has joined it. If one was already on its way when it was told to
+wait and stops coming, it goes on alone; otherwise it holds until new orders. An army
+outside an enemy city can be ordered to attack that city and is briefed at once. Guarded
+by the `s2-8-chase-*`, `s2-8-wait-here*` and `s2-8-attack-from-gates` scenarios.
 
 ### 2.9 `burnTemple` is free, instant and unconfirmed
 **FIXED 2026-12-27** by a confirmation in the temple's own row (`_burnTid`,

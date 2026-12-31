@@ -257,14 +257,14 @@ var EA = 'JSON.parse(sessionStorage.getItem("enemyArmies"))';
 function RED(id, survived, hpRem) { return { id: id, survived: survived, kills: 100, hpRem: hpRem, hpCap: 600, garrison: false }; }
 
 /* Player armies [city, hoplites, extra fields] with merge orders; see the s2-8-* scenarios. */
-function MERGE(id, title, armies, script, checks) {
-  var AT = { Corinth: [37.94, 22.93], Athens: [38, 23.73], Thebes: [38.32, 23.32], Miletus: [37.52, 27.28], Ephesus: [37.94, 27.36], Smyrna: [38.42, 27.14] };
+function MERGE(id, title, armies, script, checks, extra) {
+  var AT = { Corinth: [37.94, 22.93], Athens: [38, 23.73], Thebes: [38.32, 23.32], Miletus: [37.52, 27.28], Ephesus: [37.94, 27.36], Smyrna: [38.42, 27.14], Sardis: [38.48, 27.98] };
   return { id: id, title: title, covers: ['AUDIT §2.8'],
-    session: { playerSide: 'greece', difficulty: 'normal', mapYear: 490, treasury: 100000, taxRate: 8, orbitAngle: 90, enemyArmies: [],
+    session: Object.assign({ playerSide: 'greece', difficulty: 'normal', mapYear: 490, treasury: 100000, taxRate: 8, orbitAngle: 90, enemyArmies: [],
       armies: armies.map(function (d) {
         var a = { cityName: d[0], lat: AT[d[0]][0], lon: AT[d[0]][1], troops: { hoplite: d[1] }, xp: { hoplite: [] } };
         Object.keys(d[2] || {}).forEach(function (k) { a[k] = d[2][k]; });
-        return a; }) },
+        return a; }) }, extra),
     local: { seenMapBriefing: true, showCoachMarks: false },
     url: 'ancient-map.html', waitFor: 'typeof L !== "undefined" && typeof window.tickArmies === "function" && typeof window.mergeArmy === "function"',
     setup: 'window.__l = function(){ return JSON.parse(sessionStorage.getItem("armies")); };' +
@@ -273,8 +273,16 @@ function MERGE(id, title, armies, script, checks) {
       'window.__order = function(i, j){ window.mergeArmy(i); var hit = null;' +
       '  M.eachLayer(function(l){ var p = l.getPopup && l.getPopup(); if (p && String(p.getContent()).indexOf("window.mergeArmy(" + j + ")") >= 0) hit = l; });' +
       '  if (!hit) throw new Error("no marker for army " + j); hit.fire("click", { latlng: hit.getLatLng(), originalEvent: new MouseEvent("click") }); };' +
-      'window.__march = function(n){ for (var k = 0; k < 60000; k++) { var l = __l(); if (l.length <= n || !l.some(function(a){ return a.moving; })) break;' +
-      '  window.tickArmies(); if (window.isTimeRunning()) window.toggleTime(); } };' + script,
+      'window.__tick = function(){ var b = __l(); window.tickArmies(); if (window.isTimeRunning()) window.toggleTime(); var c = __l();' +
+      '  if (c.length < b.length) { var g = b.filter(function(a){ return a.moveDestArmyIdx != null; }).map(function(a){ var t = b[a.moveDestArmyIdx]; return Math.hypot(a.lat - t.lat, a.lon - t.lon); });' +
+      '    window.__apart = Math.min.apply(null, g); } };' +
+      'window.__ticks = function(n){ while (n-- > 0) __tick(); };' +
+      'window.__march = function(n){ for (var k = 0; k < 20000; k++) { var l = __l(); if (l.length <= n || !l.some(function(a){ return a.moving; })) break; __tick(); } };' +
+      'window.__popup = function(){ return document.getElementById("order-complete-body").textContent; };' +
+      'window.__move = function(i, city, attack){ window[attack ? "attackFromArmy" : "moveArmy"](i); var hit = null; M.eachLayer(function(l){ var p = l.getPopup && l.getPopup(); var q = l.getLatLng && l.getLatLng();' +
+      '  if (q && AT_[city] && Math.hypot(q.lat - AT_[city][0], q.lng - AT_[city][1]) < 0.001 && !(p && /mergeArmy/.test(String(p.getContent())))) hit = hit || l; });' +
+      '  if (!hit) throw new Error("no city marker " + city); hit.fire("click", { latlng: hit.getLatLng(), originalEvent: new MouseEvent("click") }); };' +
+      'window.AT_ = ' + JSON.stringify(AT) + ';' + script,
     checks: checks };
 }
 
@@ -1450,6 +1458,105 @@ var SCENARIOS = [
     [ { name: 'it joins nobody',             expr: '__a()', expect: 'Thebes 5, Ephesus 140, Smyrna 30' },
       { name: 'it is no longer marching',    expr: '!!__l()[0].moving', expect: false },
       { name: 'it can be sent on to another army', expr: '__order(0, 2); __march(2); __a()', expect: 'Ephesus 140, Smyrna 35' } ]),
+  /* __apart is how far apart the merging armies were just before they joined. */
+  MERGE('s2-8-chase-target', 'A merging army follows a target that has marched away',
+    [['Miletus', 5], ['Ephesus', 100], ['Athens', 40]],
+    '__order(0, 1); __order(1, 2); __ticks(2); window.__aim = __l()[0].moveDestCityName; __march(2); window.__gap = __apart; window.__n = __a(); window.__pop = __popup();',
+    [ { name: 'it heads for where the target is going', expr: '__aim', expect: 'Athens' },
+      { name: 'they join',                      expr: '__n', expect: 'Ephesus 105, Athens 40' },
+      { name: 'and only when they are together', expr: '__gap < 0.1', expect: true } ]),
+  MERGE('s2-8-chase-moved-later', 'The target leaves while the other army is on its way',
+    [['Athens', 5], ['Miletus', 100]],
+    '__order(0, 1); __ticks(60); __move(1, "Smyrna"); __march(1); window.__gap = __apart;',
+    [ { name: 'they join in the end', expr: '__l().length + " " + __l()[0].troops.hoplite', expect: '1 105' },
+      { name: 'only when they are together', expr: '__gap < 0.1', expect: true } ]),
+  MERGE('s2-8-chase-first-to-arrive', 'An army that reaches the meeting place first waits quietly for its target',
+    [['Ephesus', 5], ['Athens', 100]],
+    '__order(0, 1); __move(1, "Smyrna"); __ticks(1); window.__aim = __l()[0].moveDestCityName;' +
+      'for (var k = 0; k < 20000 && __l()[0].cityName !== "Smyrna"; k++) __tick(); window.__early = __a(); __ticks(5);' +
+      'window.__shown = document.getElementById("order-complete-panel").style.display; __march(1); window.__gap = __apart;',
+    [ { name: 'it heads for Smyrna',        expr: '__aim', expect: 'Smyrna' },
+      { name: 'it gets there first',        expr: '__early', expect: 'Smyrna 5, Athens 100' },
+      { name: 'nothing is announced',       expr: '__shown === "flex"', expect: false },
+      { name: 'then they join',             expr: '__l().length + " " + __l()[0].troops.hoplite', expect: '1 105' },
+      { name: 'only when they are together', expr: '__gap < 0.1', expect: true } ]),
+  MERGE('s2-8-chase-each-other', 'Two armies sent to join each other meet at a city near the middle of the road',
+    [['Athens', 5], ['Miletus', 100]],
+    '__order(0, 1); __order(1, 0); window.__aims = __l().map(function(a){ return a.moveDestCityName; }); __ticks(30);' +
+      'window.__later = __l().map(function(a){ return a.moveDestCityName; }).join(); __march(1); window.__gap = __apart; window.__pop = __popup(); window.__s = __l()[0];',
+    [ { name: 'both head for the same city',    expr: '__aims[0] === __aims[1] && !!__aims[0]', expect: true },
+      { name: 'it is neither one\'s own city',  expr: '["Athens", "Miletus"].indexOf(__aims[0])', expect: -1 },
+      { name: 'the choice does not drift',      expr: '__later === __aims.join()', expect: true },
+      { name: 'they become one army there',     expr: '__l().length + " " + __s.troops.hoplite + " " + (__s.cityName === __aims[0]) + " " + !!__s.moving', expect: '1 105 true false' },
+      { name: 'the announcement names the city', expr: '__pop === "Your forces have joined at " + __aims[0] + "."', expect: true },
+      { name: 'only when they are together',    expr: '__gap < 0.1', expect: true } ]),
+  /* Sardis is Persian, so the road to it is contested (purple). */
+  MERGE('s2-8-chase-contested-road', 'A merging army follows its target onto a contested road and joins it there',
+    [['Smyrna', 300], ['Smyrna', 5]],
+    '__move(0, "Sardis", true); __ticks(20); __order(1, 0); window.__s1 = __l(); __march(1); window.__gap = window.__apart; window.__pop = __popup(); window.__s = __l()[0];',
+    [ { name: 'the target set out first', expr: '__s1.length + " " + (Math.hypot(__s1[0].lat - __s1[1].lat, __s1[0].lon - __s1[1].lon) > 0.05)', expect: '2 true' },
+      { name: 'they join on the road',   expr: '__s.troops.hoplite + ": " + __pop', expect: '305: Your forces have joined on the road to Sardis.' },
+      { name: 'and march on to attack',  expr: '!!__s.moving && __s.moveDestCityName + " " + !!__s.moveAttackMapType', expect: 'Sardis true' },
+      { name: 'only when they are together', expr: '__gap < 0.1', expect: true } ]),
+  MERGE('s2-8-chase-attacker-retreats', 'If the target reaches the enemy city first, the merging army keeps coming and joins it later',
+    [['Ephesus', 100], ['Ephesus', 100]],
+    '__move(1, "Sardis", true); __ticks(15); __order(0, 1); var CP = document.getElementById("cityatk-panel");' +
+      'for (var k = 0; k < 20000 && CP.style.display !== "flex"; k++) __tick(); window.__at = __l(); window.__shown = CP.style.display + " " + /blocked/.test(__popup());' +
+      'window.doCityRetreat(); __march(1); window.__gap = window.__apart; window.__said = /blocked/.test(__popup());',
+    [ { name: 'the attack briefing opens, with no blocked popup', expr: '__shown', expect: 'flex false' },
+      { name: 'the merging army is still on its way', expr: '!!__at[0].moving && __at[0].moveDestArmyIdx', expect: 1 },
+      { name: 'after a retreat they join',     expr: '__l().length + " " + __l()[0].troops.hoplite + " " + __said', expect: '1 200 false' },
+      { name: 'only when they are together', expr: '__gap < 0.1', expect: true } ]),
+  MERGE('s2-8-wait-here', 'Wait Here holds the attacker outside the city until the other army joins, then briefs again',
+    [['Ephesus', 100], ['Ephesus', 100]],
+    'var CP = document.getElementById("cityatk-panel"), B = document.getElementById("btn-cityatk-wait"); var till = function(){ for (var k = 0; k < 20000 && CP.style.display !== "flex" && __l().length > 1; k++) __tick(); };' +
+      '__move(1, "Sardis", true); __ticks(40); __order(0, 1); till(); window.__btn = B.textContent + " " + (B.style.display !== "none");' +
+      'B.click(); __ticks(3); var h = __l()[1]; window.__held = CP.style.display + " " + h.cityName + " " + (Math.hypot(h.lat - 38.48, h.lon - 27.98) > 0.05);' +
+      'till(); window.__gap = window.__apart; window.__joined = __a(); for (var k = 0; k < 500 && CP.style.display !== "flex"; k++) __tick();' +
+      'window.__again = CP.style.display + " " + CP.dataset.cityName + " " + CP.dataset.originCity + " " + __l()[0].troops.hoplite;',
+    [ { name: 'the button is offered',        expr: '__btn', expect: 'Wait Here true' },
+      { name: 'the attacker holds outside',   expr: '__held', expect: 'none Ephesus true' },
+      { name: 'the other army joins it',      expr: '__joined', expect: 'Ephesus 200' },
+      { name: 'only when they are together',  expr: '__gap < 0.1', expect: true },
+      { name: 'the briefing opens again with both', expr: '__again', expect: 'flex Sardis Ephesus 200' } ]),
+  MERGE('s2-8-wait-here-called-off', 'If the other army is sent elsewhere, the waiting attacker goes on alone',
+    [['Ephesus', 100], ['Ephesus', 100]],
+    'var CP = document.getElementById("cityatk-panel"); var till = function(){ for (var k = 0; k < 2000 && CP.style.display !== "flex"; k++) __tick(); };' +
+      '__move(1, "Sardis", true); __ticks(15); __order(0, 1); till(); document.getElementById("btn-cityatk-wait").click();' +
+      '__move(0, "Miletus"); till(); window.__s = CP.style.display + " " + __l()[1].troops.hoplite;',
+    [ { name: 'the briefing opens for it alone', expr: '__s', expect: 'flex 100' } ]),
+  MERGE('s2-8-attack-from-gates', 'An army that joined outside an enemy city can be ordered to attack that city',
+    [['Ephesus', 100], ['Ephesus', 100]],
+    'var CP = document.getElementById("cityatk-panel"); var till = function(){ for (var k = 0; k < 20000 && CP.style.display !== "flex" && __l().length > 1; k++) __tick(); };' +
+      '__move(1, "Sardis", true); __ticks(40); __order(0, 1); till(); document.getElementById("btn-cityatk-wait").click(); till();' +
+      '__move(0, "Sardis", true); window.__s = CP.style.display + " " + CP.dataset.cityName + " " + CP.dataset.originCity + " " + __l()[0].troops.hoplite;',
+    [ { name: 'the briefing opens at once for the joined army', expr: '__s', expect: 'flex Sardis Ephesus 200' } ]),
+  MERGE('s2-8-wait-here-alone', 'With no army on its way, Wait Here holds the army until it gets new orders',
+    [['Smyrna', 100], ['Miletus', 100]],
+    'var CP = document.getElementById("cityatk-panel"), B = document.getElementById("btn-cityatk-wait"); var till = function(){ for (var k = 0; k < 2000 && CP.style.display !== "flex"; k++) __tick(); };' +
+      '__move(0, "Sardis", true); till(); window.__btn = CP.style.display + " " + (B.style.display !== "none"); B.click(); __ticks(500); window.__held = CP.style.display + " " + __l()[0].cityName;' +
+      '__move(0, "Sardis", true); window.__again = CP.style.display + " " + CP.dataset.originCity; B.click(); __order(1, 0); till(); window.__both = CP.style.display + " " + __a();' +
+      'window.doCityRetreat(); __march(0); window.__home = __a() + " " + !!__l()[0].moving + " " + __l()[0].lat;',
+    [ { name: 'the button is offered',              expr: '__btn', expect: 'flex true' },
+      { name: 'the army holds outside',             expr: '__held', expect: 'none Smyrna' },
+      { name: 'ordered to attack, it is briefed at once', expr: '__again', expect: 'flex Smyrna' },
+      { name: 'an army sent later can join it',     expr: '__both', expect: 'flex Sardis 200' },
+      { name: 'Retreat still leads home',           expr: '__home', expect: 'Smyrna 200 false 38.42' } ]),
+  /* With Marathon lost, enemy roads separate Anatolia from the rest of Greece. */
+  MERGE('s2-8-chase-blocked', 'An army cut off by enemy roads on its way stops, pauses the game and says so',
+    [['Thebes', 5, { moving: true, movePath: [[38.32, 23.32], [38, 23.73]], moveCityKeys: ['38.32,23.32', '38,23.73'], moveWpIdx: 0, moveSegProg: 0, moveDestCityName: 'Athens', moveDestArmyIdx: 1 }], ['Miletus', 100]],
+    'if (!window.isTimeRunning()) window.toggleTime(); window.tickArmies();' +
+      'window.__run = window.isTimeRunning(); window.__shown = document.getElementById("order-complete-panel").style.display; window.__pop = __popup(); __ticks(5); window.__s = __l()[0];',
+    [ { name: 'the popup says so',  expr: '__shown + ": " + __pop', expect: 'flex: Army is blocked from merging, issue new orders.' },
+      { name: 'the game is paused', expr: '__run', expect: false },
+      { name: 'it is its own army, free for new orders', expr: '[__s.troops.hoplite, !!__s.moving, __s.moveDestArmyIdx].join()', expect: '5,false,' } ],
+    { lostCities: { Marathon: 491 } }),
+  MERGE('s2-8-chase-blocked-at-order', 'Ordering a merge across enemy roads says so at once',
+    [['Athens', 5], ['Miletus', 100]],
+    '__order(0, 1); window.__pop = __popup(); window.__s = __l()[0];',
+    [ { name: 'the popup says so',    expr: '__pop', expect: 'Army is blocked from merging, issue new orders.' },
+      { name: 'the army stays put',   expr: '!!__s.moving + " " + __s.cityName', expect: 'false Athens' } ],
+    { lostCities: { Marathon: 491 } }),
   /* A save taken mid-march before this fix holds only the list position. */
   MERGE('s2-8-merge-older-save', 'A merge march from an older save still arrives',
     [['Thebes', 5, { moving: true, movePath: [[38.32, 23.32], [37.52, 27.28]], moveWpIdx: 0, moveSegProg: 0, moveDestCityName: 'Miletus', moveDestArmyIdx: 1 }], ['Miletus', 100], ['Smyrna', 40]],
