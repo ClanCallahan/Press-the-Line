@@ -402,6 +402,8 @@ keys need no registration anywhere to be reset correctly.
 An `armies[]` entry is `{ cityName, lat, lon, troops, xp, uid }` plus movement
 fields added by the tick system (`moving`, `moveWpIdx`, `moveSegProg`, …).
 `troops` and `xp` are keyed by unit subtype (`hoplite`, `saparabara`, …).
+Track an army across time by `uid` (`ensureArmyUid`, `indexByUid`), never by its position in
+`armies`: every merge, loss or disband shifts the positions (`AUDIT.md` §2.8).
 
 `lostCities` carries a **schema migration**: older saves hold an array of names,
 current code an object `{name: yearLost}`. There are **five** readers of the raw
@@ -940,7 +942,7 @@ are otherwise untouched, except that the **cheap wins** (§4.6, §5.5) and
 2026-12-25 **nothing in §1–§5 is UNVERIFIED**; §6's stale-comment list is the
 only material still carrying that status.
 
-**Read its §7 before acting on any entry.** Twenty-one claims from earlier drafts
+**Read its §7 before acting on any entry.** Twenty-three claims from earlier drafts
 were withdrawn or corrected under verification, and §7 names the recurring
 mistake behind them: reading one half of a condition, one branch of a pair, or
 one producer of a value, and inferring the whole mechanism. In a file this size
