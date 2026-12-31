@@ -602,9 +602,12 @@ stops where it is and stays its own army. Guarded by `s2-8-merge-right-army`,
 **Corrected:** this entry used to say split armies carry no `uid`. True, but harmless:
 every reader calls `ensureArmyUid` on the army it needs to track.
 
-**OPEN, reproduced 2026-12-30:** the march heads for the city where the target stood when
-the order was given. If the target has since marched away, the arriving army still
-joins it, however far off it is. Not fixed: needs an owner decision.
+**Also fixed 2026-12-30, by owner decision:** the arriving army used to join its target
+at any distance if the target had marched away. Now armies join only where they meet
+(`armiesMeet`), and a merge march follows its target (`followMergeTarget`). If the
+target is attacking a city, the army goes as far as friendly roads allow and waits. Two
+armies sent to join each other meet: the one with the lower uid stands still. Levies
+follow the same rules. Guarded by the four `s2-8-chase-*` scenarios.
 
 ### 2.9 `burnTemple` is free, instant and unconfirmed
 **FIXED 2026-12-27** by a confirmation in the temple's own row (`_burnTid`,

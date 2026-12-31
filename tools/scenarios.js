@@ -273,8 +273,16 @@ function MERGE(id, title, armies, script, checks) {
       'window.__order = function(i, j){ window.mergeArmy(i); var hit = null;' +
       '  M.eachLayer(function(l){ var p = l.getPopup && l.getPopup(); if (p && String(p.getContent()).indexOf("window.mergeArmy(" + j + ")") >= 0) hit = l; });' +
       '  if (!hit) throw new Error("no marker for army " + j); hit.fire("click", { latlng: hit.getLatLng(), originalEvent: new MouseEvent("click") }); };' +
-      'window.__march = function(n){ for (var k = 0; k < 60000; k++) { var l = __l(); if (l.length <= n || !l.some(function(a){ return a.moving; })) break;' +
-      '  window.tickArmies(); if (window.isTimeRunning()) window.toggleTime(); } };' + script,
+      'window.__tick = function(){ var b = __l(); window.tickArmies(); if (window.isTimeRunning()) window.toggleTime(); var c = __l();' +
+      '  if (c.length < b.length) { var g = b.filter(function(a){ return a.moveDestArmyIdx != null; }).map(function(a){ var t = b[a.moveDestArmyIdx]; return Math.hypot(a.lat - t.lat, a.lon - t.lon); });' +
+      '    window.__apart = Math.min.apply(null, g); } };' +
+      'window.__ticks = function(n){ while (n-- > 0) __tick(); };' +
+      'window.__march = function(n){ for (var k = 0; k < 20000; k++) { var l = __l(); if (l.length <= n || !l.some(function(a){ return a.moving; })) break; __tick(); } };' +
+      'window.__popup = function(){ return document.getElementById("order-complete-body").textContent; };' +
+      'window.__move = function(i, city){ window.moveArmy(i); var hit = null; M.eachLayer(function(l){ var p = l.getPopup && l.getPopup(); var q = l.getLatLng && l.getLatLng();' +
+      '  if (q && AT_[city] && Math.hypot(q.lat - AT_[city][0], q.lng - AT_[city][1]) < 0.001 && !(p && /mergeArmy/.test(String(p.getContent())))) hit = hit || l; });' +
+      '  if (!hit) throw new Error("no city marker " + city); hit.fire("click", { latlng: hit.getLatLng(), originalEvent: new MouseEvent("click") }); };' +
+      'window.AT_ = ' + JSON.stringify(AT) + ';' + script,
     checks: checks };
 }
 
@@ -1450,6 +1458,31 @@ var SCENARIOS = [
     [ { name: 'it joins nobody',             expr: '__a()', expect: 'Thebes 5, Ephesus 140, Smyrna 30' },
       { name: 'it is no longer marching',    expr: '!!__l()[0].moving', expect: false },
       { name: 'it can be sent on to another army', expr: '__order(0, 2); __march(2); __a()', expect: 'Ephesus 140, Smyrna 35' } ]),
+  /* __apart is how far apart the merging armies were just before they joined. */
+  MERGE('s2-8-chase-target', 'A merging army follows a target that has marched away',
+    [['Miletus', 5], ['Ephesus', 100], ['Athens', 40]],
+    '__order(0, 1); __order(1, 2); __ticks(2); window.__aim = __l()[0].moveDestCityName; __march(2); window.__gap = __apart; window.__n = __a(); window.__pop = __popup();',
+    [ { name: 'it heads for where the target is going', expr: '__aim', expect: 'Athens' },
+      { name: 'they join',                      expr: '__n', expect: 'Ephesus 105, Athens 40' },
+      { name: 'and only when they are together', expr: '__gap < 0.1', expect: true } ]),
+  MERGE('s2-8-chase-moved-later', 'The target leaves while the other army is on its way',
+    [['Athens', 5], ['Miletus', 100]],
+    '__order(0, 1); __ticks(60); __move(1, "Smyrna"); __march(1); window.__gap = __apart;',
+    [ { name: 'they join in the end', expr: '__l().length + " " + __l()[0].troops.hoplite', expect: '1 105' },
+      { name: 'only when they are together', expr: '__gap < 0.1', expect: true } ]),
+  MERGE('s2-8-chase-each-other', 'Two armies sent to join each other meet instead of swapping places',
+    [['Athens', 5], ['Miletus', 100]],
+    '__order(0, 1); __ticks(30); __order(1, 0); __march(1); window.__gap = __apart;',
+    [ { name: 'they become one army', expr: '__l().length + " " + __l()[0].troops.hoplite', expect: '1 105' },
+      { name: 'only when they are together', expr: '__gap < 0.1', expect: true } ]),
+  /* Sardis is Persian: a player army attacking it cannot be followed inside. */
+  MERGE('s2-8-chase-attacker-waits', 'A target marching to attack is followed as far as possible, then waited for',
+    [['Athens', 5], ['Miletus', 100, { cityName: 'Miletus', moving: true, movePath: [[37.52, 27.28], [38.48, 27.98]], moveCityKeys: ['37.52,27.28', '38.48,27.98'], moveWpIdx: 0, moveSegProg: 0, moveDestCityName: 'Sardis', moveAttackMapType: 'medium' }]],
+    '__order(0, 1); var l = __l(); window.__aim = l[0].moveDestCityName; __ticks(2000); window.__s = __l()[0]; __move(1, "Miletus"); __march(1); window.__gap = __apart;',
+    [ { name: 'it heads for the last friendly city', expr: '__aim', expect: 'Miletus' },
+      { name: 'it waits there, order intact',  expr: '__s.cityName + " " + (__s.moveDestArmyIdx != null) + " " + __s.troops.hoplite', expect: 'Miletus true 5' },
+      { name: 'they join when the target returns', expr: '__l().length + " " + __l()[0].troops.hoplite', expect: '1 105' },
+      { name: 'only when they are together', expr: '__gap < 0.1', expect: true } ]),
   /* A save taken mid-march before this fix holds only the list position. */
   MERGE('s2-8-merge-older-save', 'A merge march from an older save still arrives',
     [['Thebes', 5, { moving: true, movePath: [[38.32, 23.32], [37.52, 27.28]], moveWpIdx: 0, moveSegProg: 0, moveDestCityName: 'Miletus', moveDestArmyIdx: 1 }], ['Miletus', 100], ['Smyrna', 40]],
