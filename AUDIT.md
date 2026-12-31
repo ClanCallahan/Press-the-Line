@@ -1022,7 +1022,16 @@ the producer. It needs a play-test either way, since it switches on a doctrine
 branch that has effectively never run.
 
 ### 2.18 `isEngaged` means three incompatible things and ~50 readers cannot tell which
-**CONFIRMED — MEASURED 2026-12-26 (axis 3). New.** `line-battle.html`
+**PARTLY FIXED 2026-12-31: archers now follow move orders. The rest is CONFIRMED, measured 2026-12-26 (axis 3).** `line-battle.html`
+
+*Fixed (owner rule: archers obey and shoot, but still flee a close enemy).* Being in
+shooting range no longer blocks, cancels or finishes an archer's order. The five
+move-order sites ask `_orderBusy(s)`, which is `isEngaged` for melee and cavalry and
+never true for archers. `isSkirmishing` also ignored Form a Line for ranged units (it
+only recognised path orders); it now waits until they reach their spot. The flag still
+has three meanings and every other reader is unchanged. Guarded by the `s2-18-*`
+scenarios. The two archer bullets below describe the old behaviour.
+
 Anchors: `s.isEngaged = (_meleeEdgeDist <= _engageThreshold)` (melee),
 `s.isEngaged = (nearDist <= shootRange)` (archer),
 `s.isEngaged = (nearDist <= CAVALRY_RANGE)` (cavalry) — **5 writes, 3 meanings**
@@ -1231,6 +1240,23 @@ Persian-held cities rise, so this affects a Persian player.
 *Fix shape:* drop the city from `capturedCities` when it rises, or let the capture block
 accept a city that is neutral.
 
+
+### 2.24 To revisit: the AI's orders during combat, archers first
+**OPEN, owner follow-up (2026-12-31). Read in the code, not measured.** `line-battle.html`
+Anchors: `_aiAssignMoveGroup(`, `function _aiManageBlockingLine`, `skirmishB`,
+`_aiState.rangedReformBehind`
+
+The owner wants to come back to how the AI orders its troops in battle. The known gap
+is archers. Every move order the AI gives (flanks, cavalry intercept, general screen,
+breach, melee concentration, blocking line) picks only cavalry or melee. Archers get
+army-wide behaviour only: the global order, the skirmish stance, and one "fall back
+behind the melee line" switch after losing a ranged duel. They are never sent to a
+place, spread out, or pulled away from one threat.
+
+The player's archers have obeyed orders under fire since §2.18 was fixed, so the player
+can now reposition mid-fight and the AI cannot. Before designing anything, measure it in
+a running battle, and review the other AI orders at the same time. Get the owner's OK on
+the behaviour first.
 
 ## 3. S3 — fragile
 
@@ -2377,6 +2403,8 @@ and shout slotting). Sixteen beats in total.
 ---
 
 ## 8. The audit plan
+
+**Come back to:** the AI's orders during combat, archers first (§2.24, owner request).
 
 Agreed with the owner on 2026-12-25. Five phases, each with an exit criterion.
 **Fixing is phase 3** — the register is not trustworthy enough to fix from until

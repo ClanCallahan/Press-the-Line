@@ -256,6 +256,30 @@ var LAUNCH_AND_DEPLOY =
 var EA = 'JSON.parse(sessionStorage.getItem("enemyArmies"))';
 function RED(id, survived, hpRem) { return { id: id, survived: survived, kills: 100, hpRem: hpRem, hpCap: 600, garrison: false }; }
 
+/* §2.18. Deploys a battle, then plays it by hand: enemies stand where they are put and
+   cannot die, everyone else is parked far away, and orders go through the real commit code. */
+function ARCHER_ORDERS(id, title, side, sub, script, checks) {
+  var army = {}; army[sub] = 8; army[side === 'greece' ? 'hoplite' : 'saparabara'] = 2;
+  return {
+    id: id, title: title, covers: ['AUDIT §2.18'],
+    session: { playerSide: side, armyTroops: army },
+    local: { seenBattleBriefing: true, showCoachMarks: false },
+    url: 'line-battle.html?from=map&roadBattle=1&defenseMode=1&dryField=1&mapType=small&city=Sardis', waitFor: LAUNCH_AND_DEPLOY,
+    setup:
+      'tickEnemyAI = function(){}; var bs = baseSpeedFor; baseSpeedFor = function(s){ return s.team === "B" ? 0 : bs(s); };' +
+      'advanceSpeedFor = function(){ return 0; }; globalOrder = "hold"; enemyOrder = "hold"; skirmishOrderA = false; skirmishB = false;' +
+      'applyDamage = function(){}; window.__walkShots = 0;' +
+      'var fa = fireArrow; fireArrow = function(s, t, o){ if (s.team === "A") { if (s._moveGroup && !s._lineDone) window.__walkShots++; return fa(s, t, o); } };' +
+      'window.__of = function(k){ return soldiers.filter(function(s){ return s.team === "A" && s.kind === k; }); };' +
+      'soldiers.forEach(function(s, i){ _detachFromLine(s); s.container.x = s.team === "A" ? 600 : W - 700; s.container.y = 400 + i * 60; });' +
+      'window.__put = function(l, x, y){ l.forEach(function(s, i){ s.container.x = x; s.container.y = y + i * 70; }); };' +
+      'window.__foes = function(p){ var b = soldiers.filter(function(s){ return s.team === "B" && s.kind === "melee"; }); p.forEach(function(q, i){ b[i].container.x = q[0]; b[i].container.y = q[1]; }); };' +
+      'window.__order = function(l, kind, path){ _moveOrderSelectedSoldiers = new Set(l); _orderKind = kind; if (kind === "line") _commitFormLineToSelection(path); else _commitMovePathToSelection(path); };' +
+      'window.__run = function(n){ for (var i = 0; i < n; i++) gameScene.sys.step(window.__t += 16.7, 16.7); };' + script,
+    checks: checks
+  };
+}
+
 /* Player armies [city, hoplites, extra fields] with merge orders; see the s2-8-* scenarios. */
 function MERGE(id, title, armies, script, checks, extra) {
   var AT = { Corinth: [37.94, 22.93], Athens: [38, 23.73], Thebes: [38.32, 23.32], Miletus: [37.52, 27.28], Ephesus: [37.94, 27.36], Smyrna: [38.42, 27.14], Sardis: [38.48, 27.98] };
@@ -1617,7 +1641,39 @@ var SCENARIOS = [
     [ { name: 'new armies are on their way to join it',
         expr: 'window.__e.filter(function(a){ return a.tag !== "me" && a.joining && a.moveDestName === "Athens"; }).length > 0', expect: true },
       { name: 'the army itself was reinforced where it stands', expr: 'window.__m.troops.hoplite > 10 || Object.keys(window.__m.troops).length > 1', expect: true } ],
-    { aiTreasury: 9000000, aiArms: 900000, aiState: { momentum: 0, doctrine: 'consolidating', strikeArmyIdx: -1, raidArmyIdx: -1, lastChokeKeys: [], recruitCooldown: {} } })
+    { aiTreasury: 9000000, aiArms: 900000, aiState: { momentum: 0, doctrine: 'consolidating', strikeArmyIdx: -1, raidArmyIdx: -1, lastChokeKeys: [], recruitCooldown: {} } }),
+
+  /* ---- §2.18: archers follow move orders while an enemy is in shooting range (owner rule) ---- */
+  ARCHER_ORDERS('s2-18-archers-obey', 'Bow archers follow orders while shooting', 'persia', 'toxotai',
+    /* four units pull back, four form a line, both with the enemy 150 px away */
+    'var a = window.__of("archer"); window.__a = a.slice(0, 4); window.__b = a.slice(4, 8);' +
+    'window.__put(window.__a, 2600, 900); window.__put(window.__b, 2600, 2000); window.__foes([[2750, 1000], [2750, 2100]]); window.__run(20);' +
+    'window.__order(window.__a, "move", [{ x: 2350, y: 1000 }]); window.__order(window.__b, "line", [{ x: 2400, y: 2000 }, { x: 2400, y: 2210 }]);' +
+    'window.__run(600);',
+    [ { name: 'the ones told to move reach their spot',      expr: 'window.__a.every(function(s){ return !s._moveGroup && s.container.x < 2450; })', expect: true },
+      { name: 'the ones told to form a line reach it',       expr: 'window.__b.every(function(s){ return s._lineDone && Math.abs(s.container.x - 2400) < 30; })', expect: true },
+      { name: 'they shoot while walking',                    expr: 'window.__walkShots > 0', expect: true },
+      { name: 'they hold when they arrive',                  expr: 'window.__a.concat(window.__b).every(function(s){ return s._orderOverride === "hold"; })', expect: true } ]),
+  ARCHER_ORDERS('s2-18-order-survives-range', 'An order is kept when an enemy comes into range on the way', 'persia', 'toxotai',
+    'window.__a = window.__of("archer").slice(0, 2); window.__put(window.__a, 2300, 1060); window.__foes([[2700, 900]]); window.__run(20);' +
+    'window.__out = window.__a.every(function(s){ return !s.isEngaged; }); window.__order(window.__a, "move", [{ x: 2950, y: 1095 }]); window.__near = false; for (var k = 0; k < 90; k++) { window.__run(20); if (window.__a[0].isEngaged) window.__near = true; }',
+    [ { name: 'the enemy starts out of range',               expr: 'window.__out', expect: true },
+      { name: 'they come into range',                        expr: 'window.__near', expect: true },
+      { name: 'and still finish the walk',                   expr: 'window.__a.every(function(s){ return Math.hypot(s.container.x - 2950, s.container.y - 1095) < 110; })', expect: true } ]),
+  ARCHER_ORDERS('s2-18-slingers-obey', 'Slingers follow orders, and Form a Line works with Skirmish on', 'greece', 'psiloi',
+    'window.__a = window.__of("archer").slice(0, 4); window.__put(window.__a, 2600, 950); window.__foes([[2950, 1150]]); window.__run(20);' +
+    'skirmishOrderA = true; window.__order(window.__a, "line", [{ x: 2620, y: 1180 }, { x: 2620, y: 1390 }]); window.__run(600);',
+    [ { name: 'they form the line',                          expr: 'window.__a.every(function(s){ return s._lineDone && Math.abs(s.container.x - 2620) < 30 && s.container.y > 1150; })', expect: true },
+      { name: 'and go back to skirmishing',                  expr: 'window.__a.every(isSkirmishing)', expect: true } ]),
+  ARCHER_ORDERS('s2-18-flee-and-melee', 'Archers still flee a close enemy, and fighting melee still ignore orders', 'persia', 'toxotai',
+    'window.__a = window.__of("archer").slice(0, 1); window.__put(window.__a, 2600, 900); window.__m = window.__of("melee").slice(0, 1); window.__put(window.__m, 2600, 2000);' +
+    'window.__foes([[2650, 900], [2624, 2000]]); window.__run(20); window.__fight = window.__m[0].isEngaged; var x = window.__a[0].container.x;' +
+    'window.__order(window.__a, "move", [{ x: 2900, y: 900 }]); window.__order(window.__m, "move", [{ x: 2300, y: 2000 }]); window.__took = !!window.__m[0]._moveGroup;' +
+    'window.__run(40); window.__dx = window.__a[0].container.x - x;',
+    [ { name: 'the archer runs from the enemy first',        expr: 'window.__dx < 0', expect: true },
+      { name: 'but keeps its order',                         expr: '!!window.__a[0]._moveGroup', expect: true },
+      { name: 'the melee unit is in a fight',                expr: 'window.__fight', expect: true },
+      { name: 'and does not take the order',                 expr: 'window.__took', expect: false } ])
 ];
 
 
