@@ -258,6 +258,28 @@ function RED(id, survived, hpRem) { return { id: id, survived: survived, kills: 
 
 /* §2.18. Deploys a battle, then plays it by hand: enemies stand where they are put and
    cannot die, everyone else is parked far away, and orders go through the real commit code. */
+/* A road battle against a Greek AI, laid out by hand. The player's units stand still and nobody
+   is hurt; the AI's other orders are switched off, so only its archer orders can move its archers. */
+function AI_ARCHERS(id, title, script, checks) {
+  return {
+    id: id, title: title, covers: ['AUDIT §2.24'],
+    session: { playerSide: 'persia', armyTroops: { saparabara: 2, skirmisher: 2, medianCav: 2 }, enemyTroops: { hoplite: 2, toxotai: 2 } },
+    local: { seenBattleBriefing: true, showCoachMarks: false },
+    url: 'line-battle.html?from=map&roadBattle=1&defenseMode=1&dryField=1&mapType=small&city=Sardis', waitFor: LAUNCH_AND_DEPLOY,
+    setup:
+      'var none = function(){}; _aiInitFlanking = _aiShieldGeneral = _aiManageFlanks = _aiManageBlockingLine = _aiManageBreach = _aiManageMeleeConcentration = _aiUpdateOrder = none;' +
+      'var bs = baseSpeedFor; baseSpeedFor = function(s){ return s.team === "A" || s.kind !== "archer" ? 0 : bs(s); };' +
+      'advanceSpeedFor = function(){ return 0; }; applyDamage = none; globalOrder = "hold"; enemyOrder = "hold"; skirmishOrderA = false; skirmishB = false;' +
+      'window.__shots = 0; var fa = fireArrow; fireArrow = function(s, t, o){ if (s === window.__a[0]) window.__shots++; return fa(s, t, o); };' +
+      'window.__of = function(t, k){ return soldiers.filter(function(s){ return s.team === t && s.kind === k; }); };' +
+      'window.__at = function(s, x, y){ s.container.x = x; s.container.y = y; };' +
+      'soldiers.forEach(function(s, i){ _detachFromLine(s); window.__at(s, s.team === "A" ? 600 : W - 700, 400 + i * 200); });' +
+      'window.__a = window.__of("B", "archer"); window.__inf = window.__of("B", "melee"); window.__sl = window.__of("A", "archer"); window.__cav = window.__of("A", "cavalry"); window.__foot = window.__of("A", "melee");' +
+      'window.__d = function(a, b){ return Math.hypot(a.container.x - b.container.x, a.container.y - b.container.y); };' +
+      'window.__run = function(n){ for (var i = 0; i < n; i++) gameScene.sys.step(window.__t += 16.7, 16.7); };' + script,
+    checks: checks
+  };
+}
 function ARCHER_ORDERS(id, title, side, sub, script, checks) {
   var army = {}; army[sub] = 8; army[side === 'greece' ? 'hoplite' : 'saparabara'] = 2;
   return {
@@ -1673,7 +1695,32 @@ var SCENARIOS = [
     [ { name: 'the archer runs from the enemy first',        expr: 'window.__dx < 0', expect: true },
       { name: 'but keeps its order',                         expr: '!!window.__a[0]._moveGroup', expect: true },
       { name: 'the melee unit is in a fight',                expr: 'window.__fight', expect: true },
-      { name: 'and does not take the order',                 expr: 'window.__took', expect: false } ])
+      { name: 'and does not take the order',                 expr: 'window.__took', expect: false } ]),
+  /* ---- §2.24: the AI's own archer orders ---- */
+  AI_ARCHERS('s2-24-close-in', 'An AI archer that is outranged walks up and shoots back',
+    /* 0: a slinger 350 px away. 1: the same, with player infantry beside the spot it would walk to */
+    'var a = window.__a, s = window.__sl; window.__at(a[0], 2950, 1200); window.__at(s[0], 2600, 1200);' +
+    'window.__at(a[1], 2950, 3000); window.__at(s[1], 2600, 3000); window.__at(window.__foot[0], 2700, 3000);' +
+    'window.__run(600); window.__gap = window.__d(a[0], s[0]); window.__held = a[1].container.x; window.__hit = window.__shots;' +
+    'window.__at(s[0], 600, 1200); window.__run(60);',
+    [ { name: 'it closes to its own range',                  expr: 'window.__gap > 120 && window.__gap < 210', expect: true },
+      { name: 'it shoots back',                              expr: 'window.__hit > 0', expect: true },
+      { name: 'it does not walk up to player infantry',      expr: 'Math.abs(window.__held - 2950) < 30', expect: true },
+      { name: 'the order ends once nothing outranges it',    expr: '!window.__a[0]._moveGroup && !window.__a[0]._orderOverride', expect: true } ]),
+  AI_ARCHERS('s2-24-dodge', 'An AI archer gets behind infantry when cavalry nears',
+    /* 0: infantry 100 px further back. 1: no infantry within 900 px */
+    'var a = window.__a; window.__at(a[0], 2950, 1000); window.__at(window.__cav[0], 2750, 1000); window.__at(window.__inf[0], 3050, 1000); window.__at(window.__inf[1], 3100, 800);' +
+    'window.__at(a[1], 2950, 3600); window.__at(window.__cav[1], 2750, 3600); window.__run(600);',
+    [ { name: 'the infantry is between it and the rider',    expr: 'window.__a[0].container.x > window.__inf[0].container.x + 50 && Math.abs(window.__a[0].container.y - 1000) < 80', expect: true },
+      { name: 'with no infantry near, it backs away',        expr: 'window.__d(window.__a[1], window.__cav[1]) > 300', expect: true } ]),
+  AI_ARCHERS('s2-24-dodge-after-duel', 'It still dodges after losing the ranged duel, but not while falling back',
+    /* the rider comes from above, so the duel-loss line (which only shifts x) cannot be mistaken for a dodge */
+    'var a = window.__a; _aiState.rangedReformBehind = true; window.__at(a[0], 2950, 1200); window.__at(window.__cav[0], 2950, 1000); window.__at(window.__inf[0], 2950, 1280); window.__at(window.__inf[1], 2950, 1550);' +
+    'window.__run(600); window.__y = a[0].container.y;' +
+    'window.__at(window.__cav[0], a[0].container.x, a[0].container.y - 200); window.__run(35); window.__had = a[0]._aiArcherOrder; enemyOrder = "fallback"; window.__run(35);',
+    [ { name: 'it gets behind the infantry',                 expr: 'window.__y > 1330', expect: true },
+      { name: 'a new threat gives it a new order',           expr: 'window.__had', expect: 'dodge' },
+      { name: 'a general retreat cancels it',                expr: 'window.__a[0]._aiArcherOrder || null', expect: null } ])
 ];
 
 

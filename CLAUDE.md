@@ -357,6 +357,8 @@ _aiManageFlanks           // #1
 _aiManageBlockingLine     // #5 — "defense claims melee before offense"
 _aiManageBreach           // #3 — "breach pour pre-empts the ordinary peel"
 _aiManageMeleeConcentration // #2
+... skirmish latch and enemyOrder ...
+_aiManageArchers          // #6, last: archers only, dodge cavalry / close in when outranged (AUDIT.md 2.24)
 ```
 
 `enemyOrder` can be set in **four** places per tick — the doctrine state machine

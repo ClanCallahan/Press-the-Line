@@ -1242,21 +1242,38 @@ accept a city that is neutral.
 
 
 ### 2.24 To revisit: the AI's orders during combat, archers first
-**OPEN, owner follow-up (2026-12-31). Read in the code, not measured.** `line-battle.html`
-Anchors: `_aiAssignMoveGroup(`, `function _aiManageBlockingLine`, `skirmishB`,
+**ARCHERS FIXED 2026-12-31 (owner choice); the melee and cavalry orders are still to review.**
+`line-battle.html`. Anchors: `function _aiManageArchers`, `_aiAssignMoveGroup(`, `function _aiManageBlockingLine`, `skirmishB`,
 `_aiState.rangedReformBehind`
 
 The owner wants to come back to how the AI orders its troops in battle. The known gap
-is archers. Every move order the AI gives (flanks, cavalry intercept, general screen,
-breach, melee concentration, blocking line) picks only cavalry or melee. Archers get
+was archers. Every move order the AI gives (flanks, cavalry intercept, general screen,
+breach, melee concentration, blocking line) picks only cavalry or melee. Archers got
 army-wide behaviour only: the global order, the skirmish stance, and one "fall back
-behind the melee line" switch after losing a ranged duel. They are never sent to a
+behind the melee line" switch after losing a ranged duel. They were never sent to a
 place, spread out, or pulled away from one threat.
 
 The player's archers have obeyed orders under fire since §2.18 was fixed, so the player
-can now reposition mid-fight and the AI cannot. Before designing anything, measure it in
-a running battle, and review the other AI orders at the same time. Get the owner's OK on
-the behaviour first.
+can now reposition mid-fight and the AI could not.
+
+**Measured** in scripted 150 s attacks on a `large` city, both AI sides: the archers were
+already useful (an enemy in range 53-85% of the time) and rarely died. The weak spot was
+the Greek AI's bowmen (210 px) against Persian slingers (420 px).
+
+**Now:** `_aiManageArchers` runs last in `tickEnemyAI` and gives each archer one of two orders.
+*Dodge*: player cavalry within 260 px sends it behind the nearest infantry. *Close in*: if an
+enemy archer can hit it and it can hit nobody, it walks up until it can shoot back, unless
+that spot is beside player infantry or cavalry. Dodge wins; both end when the reason does
+or the AI falls back. An AI that has lost the ranged duel (`rangedReformBehind`) dodges but
+does not close in.
+
+**Tried and rejected:** moving to support a distant fight (no change), and backing out of the
+enemy's range (they stop dealing damage). An order counts as done about 60 px short of its
+point, which left bowmen just out of range, so `_aiOrderArcher` aims past the spot.
+Guarded by `s2-24-close-in`, `s2-24-dodge` and `s2-24-dodge-after-duel`.
+
+**Still open:** review the melee and cavalry orders the same way: measure first, then get the
+owner's OK on the behaviour.
 
 ## 3. S3 — fragile
 
@@ -2404,7 +2421,7 @@ and shout slotting). Sixteen beats in total.
 
 ## 8. The audit plan
 
-**Come back to:** the AI's orders during combat, archers first (§2.24, owner request).
+**Come back to:** the AI's melee and cavalry orders during combat (§2.24, owner request; archers are done).
 
 Agreed with the owner on 2026-12-25. Five phases, each with an exit criterion.
 **Fixing is phase 3** — the register is not trustworthy enough to fix from until
