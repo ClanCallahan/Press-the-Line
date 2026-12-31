@@ -1507,6 +1507,29 @@ var SCENARIOS = [
       { name: 'the merging army is still on its way', expr: '!!__at[0].moving && __at[0].moveDestArmyIdx', expect: 1 },
       { name: 'after a retreat they join',     expr: '__l().length + " " + __l()[0].troops.hoplite + " " + __said', expect: '1 200 false' },
       { name: 'only when they are together', expr: '__gap < 0.1', expect: true } ]),
+  MERGE('s2-8-wait-here', 'Wait Here holds the attacker outside the city until the other army joins, then briefs again',
+    [['Ephesus', 100], ['Ephesus', 100]],
+    'var CP = document.getElementById("cityatk-panel"), B = document.getElementById("btn-cityatk-wait"); var till = function(){ for (var k = 0; k < 20000 && CP.style.display !== "flex" && __l().length > 1; k++) __tick(); };' +
+      '__move(1, "Sardis", true); __ticks(40); __order(0, 1); till(); window.__btn = B.textContent + " " + (B.style.display !== "none");' +
+      'B.click(); __ticks(3); var h = __l()[1]; window.__held = CP.style.display + " " + h.cityName + " " + (Math.hypot(h.lat - 38.48, h.lon - 27.98) > 0.05);' +
+      'till(); window.__gap = window.__apart; window.__joined = __a(); for (var k = 0; k < 500 && CP.style.display !== "flex"; k++) __tick();' +
+      'window.__again = CP.style.display + " " + CP.dataset.cityName + " " + CP.dataset.originCity + " " + __l()[0].troops.hoplite + " " + (B.style.display === "none");',
+    [ { name: 'the button is offered',        expr: '__btn', expect: 'Wait Here true' },
+      { name: 'the attacker holds outside',   expr: '__held', expect: 'none Ephesus true' },
+      { name: 'the other army joins it',      expr: '__joined', expect: 'Ephesus 200' },
+      { name: 'only when they are together',  expr: '__gap < 0.1', expect: true },
+      { name: 'the briefing opens again with both, without the button', expr: '__again', expect: 'flex Sardis Ephesus 200 true' } ]),
+  MERGE('s2-8-wait-here-called-off', 'If the other army is sent elsewhere, the waiting attacker goes on alone',
+    [['Ephesus', 100], ['Ephesus', 100]],
+    'var CP = document.getElementById("cityatk-panel"); var till = function(){ for (var k = 0; k < 2000 && CP.style.display !== "flex"; k++) __tick(); };' +
+      '__move(1, "Sardis", true); __ticks(15); __order(0, 1); till(); document.getElementById("btn-cityatk-wait").click();' +
+      '__move(0, "Miletus"); till(); window.__s = CP.style.display + " " + __l()[1].troops.hoplite;',
+    [ { name: 'the briefing opens for it alone', expr: '__s', expect: 'flex 100' } ]),
+  MERGE('s2-8-wait-here-hidden', 'With no army on its way, Wait Here is not offered',
+    [['Smyrna', 100]],
+    'var CP = document.getElementById("cityatk-panel"); __move(0, "Sardis", true); for (var k = 0; k < 2000 && CP.style.display !== "flex"; k++) __tick();',
+    [ { name: 'the briefing is open',  expr: 'document.getElementById("cityatk-panel").style.display', expect: 'flex' },
+      { name: 'there is no Wait Here', expr: 'document.getElementById("btn-cityatk-wait").style.display', expect: 'none' } ]),
   /* With Marathon lost, enemy roads separate Anatolia from the rest of Greece. */
   MERGE('s2-8-chase-blocked', 'An army cut off by enemy roads on its way stops, pauses the game and says so',
     [['Thebes', 5, { moving: true, movePath: [[38.32, 23.32], [38, 23.73]], moveCityKeys: ['38.32,23.32', '38,23.73'], moveWpIdx: 0, moveSegProg: 0, moveDestCityName: 'Athens', moveDestArmyIdx: 1 }], ['Miletus', 100]],

@@ -2971,6 +2971,7 @@ function troopIconSVG(sub, px) {
     a.moveDestLon = cityLon;
     a.moveDestArmyIdx = null;
     a.moveAttackMapType = cityMapType; // signals attack-on-arrival
+    a.attackWait = false;
     sessionStorage.setItem('armies', JSON.stringify(armies));
     renderArmies();
     renderRoutes();
@@ -3079,6 +3080,13 @@ function troopIconSVG(sub, px) {
       if (d < bestD) { bestD = d; best = k; }
     });
     return best;
+  }
+  // Is another army on its way to join this one?
+  function reinforcementsComing(a) {
+    return armies.some(function(b) {
+      return b !== a && b.moving && b.moveDestArmyIdx != null &&
+        (b.mergeTargetUid != null ? b.mergeTargetUid === a.uid : armies[b.moveDestArmyIdx] === a);
+    });
   }
   // Point army `a` along the roads at `dest`, the last stretch along a contested road
   // if the target is attacking down one. Returns false, changing nothing, if enemy
@@ -3384,6 +3392,17 @@ function troopIconSVG(sub, px) {
         }
       }
 
+      // Told to wait outside an enemy city: hold until an army joins it, or none is coming.
+      if (a.attackWait && a.moveAttackMapType != null) {
+        if (factionLookup[a.moveDestLat + ',' + a.moveDestLon] === (playerSide === 'greece' ? 'G' : 'P')) {
+          a.moveAttackMapType = null; // taken meanwhile: just march in
+        } else if (reinforcementsComing(a)) {
+          continue;
+        }
+        a.attackWait = false;
+        changed = true; posOnly = false;
+      }
+
       // Advance along current segment
       var wpIdx = a.moveWpIdx || 0;
       if (met || wpIdx >= wp.length - 1) {
@@ -3393,6 +3412,7 @@ function troopIconSVG(sub, px) {
         if (a.moveDestCityName) a.cityName = a.moveDestCityName;
         a.moving = false;
         a.movePath = null;
+        a.attackCityKeys = (a.moveAttackMapType != null) ? a.moveCityKeys : null; // for Wait Here
         a.moveCityKeys = null;
         a.moveWpIdx = 0;
         a.moveSegProg = 0;
@@ -3419,6 +3439,7 @@ function troopIconSVG(sub, px) {
             });
             armies.splice(i, 1);
             mergeSurvivor = mergeTarget;
+            mergeTarget.attackWait = false; // joined: the attack goes on
             // It was marching to join this army: finish as a plain move to their halfway city.
             if (mergeTarget.moving && mergeTarget.moveDestArmyIdx != null && mergeTarget.mergeTargetUid === a.uid) {
               mergeTarget.moveDestArmyIdx = null; mergeTarget.mergeTargetUid = null; mergeTarget.mergeRally = null;
@@ -4949,7 +4970,7 @@ function troopIconSVG(sub, px) {
         : '';
       var _isAttackMarch = a.moving && a.moveAttackMapType != null;
       var _marchNote = _isAttackMarch
-        ? '<br><em style="color:#ff6633;font-size:10px;">⚔ Marching to attack '+cityDisplayName(a.moveDestCityName)+'</em>'
+        ? '<br><em style="color:#ff6633;font-size:10px;">⚔ '+(a.attackWait ? 'Waiting to attack ' : 'Marching to attack ')+cityDisplayName(a.moveDestCityName)+'</em>'
         : (a.moving && a.moveDestCityName
           ? '<br><em style="color:#c9a84c;font-size:10px;">Marching to '+cityDisplayName(a.moveDestCityName)+'</em>'
           : '');
@@ -10494,8 +10515,40 @@ function troopIconSVG(sub, px) {
     panel.dataset.originCity = (originCity != null) ? originCity : '';
     panel.dataset.originLat  = (originLat  != null) ? originLat  : '';
     panel.dataset.originLon  = (originLon  != null) ? originLon  : '';
+    // Only worth waiting if another army is on its way to join this one.
+    document.getElementById('btn-cityatk-wait').style.display = reinforcementsComing(a) ? '' : 'none';
     panel.style.display = 'flex';
   }
+  // Wait Here: hold just short of the enemy gates until the army on its way has joined,
+  // then march up and brief again (tickArmies clears `attackWait`).
+  window.doCityWait = function() {
+    var panel = document.getElementById('cityatk-panel');
+    var a = armies[parseInt(panel.dataset.armyIdx, 10)];
+    var key = CITY_COORDS[panel.dataset.cityName];
+    if (!a || !key) return;
+    var keys = a.attackCityKeys;
+    if (!keys || keys.length < 2) {
+      keys = findArmyPathToEnemy(nearestOpenNodeKey(a.lat, a.lon), key);
+      if (!keys || keys.length < 2) return;
+    }
+    a.moving = true;
+    a.moveCityKeys = keys;
+    var spot = contestedLeg(a).pts.pop(), gate = keyToLatLon(keys[keys.length - 1]);
+    a.lat = spot[0]; a.lon = spot[1];
+    a.movePath = [spot, gate];
+    a.moveWpIdx = 0;
+    a.moveSegProg = 0;
+    a.moveDestCityName = panel.dataset.cityName;
+    a.moveDestLat = gate[0];
+    a.moveDestLon = gate[1];
+    a.moveAttackMapType = panel.dataset.mapType;
+    a.attackWait = true;
+    a.cityName = a.attackOriginCity || a.cityName; // it is not in the enemy city
+    panel.style.display = 'none';
+    sessionStorage.setItem('armies', JSON.stringify(armies));
+    renderArmies();
+    renderRoutes();
+  };
 
   // Launch button — run the deferred battle setup, then navigate.
   window.doCityAttack = function() {
@@ -14993,6 +15046,14 @@ input[type="range"]:focus-visible::-webkit-slider-thumb { box-shadow:0 0 0 2px r
   color:#cc7755; font-family:'Cinzel',Georgia,serif;
   font-size:11px; letter-spacing:2px; text-transform:uppercase; cursor:pointer;
 }
+#btn-cityatk-wait {
+  flex:1; padding:12px 0;
+  background:linear-gradient(135deg,#2a1f08,#140e03);
+  border:1.5px solid rgba(200,160,70,.65); border-radius:5px;
+  color:#e8c878; font-family:'Cinzel',Georgia,serif;
+  font-size:11px; letter-spacing:2px; text-transform:uppercase; cursor:pointer;
+}
+#btn-cityatk-wait:hover { background:linear-gradient(135deg,#4a360e,#241a06); border-color:#e8c878; }
 #btn-atk-surrender:hover, #btn-cityatk-retreat:hover { background:linear-gradient(135deg,#5a1008,#2a0604); border-color:rgba(200,80,30,.85); }
 </style>
 
@@ -15071,6 +15132,7 @@ input[type="range"]:focus-visible::-webkit-slider-thumb { box-shadow:0 0 0 2px r
     </div>
     <div class="atk-btns">
       <button id="btn-cityatk-launch"  onclick="window.doCityAttack()">⚔ Launch Attack</button>
+      <button id="btn-cityatk-wait"    onclick="window.doCityWait()">Wait Here</button>
       <button id="btn-cityatk-retreat" onclick="window.doCityRetreat()">↩ Retreat</button>
     </div>
   </div>
