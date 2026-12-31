@@ -5378,8 +5378,8 @@ function updateArcher(s,nearest,nearDist,allies,dt,time) {
   // they don't get dragged forward into the enemy. Cheap: one global latch plus
   // a target on units already being iterated (no scans, no per-unit state).
   // Sits below the survival flee reflex, so an archer with an enemy on top of
-  // it still flees first.
-  if (_aiState.rangedReformBehind && s.team === 'B' && _aiState.bMeleeLineX != null) {
+  // it still flees first. Yields to a dodge: that is the same idea, aimed at riders.
+  if (_aiState.rangedReformBehind && s.team === 'B' && _aiState.bMeleeLineX != null && !s._moveGroup?._aiDodge) {
     const behindX = _aiState.bMeleeLineX + AI_SKIRM_RETREAT_BEHIND;
     faceTarget(s, behindX, s.container.y, dt);   // look the way we're running; firing is facing-independent
     moveUnit(s, behindX, s.container.y, baseSpeedFor(s), allies, dt);
@@ -15140,6 +15140,93 @@ function _aiManageMeleeConcentration(state, time) {
   _aiState.lastMeleeConcentrate  = time;
 }
 
+// #6 Archer orders (owner OK 2026-12-31, AUDIT.md 2.24). Two, checked per archer:
+//   dodge - player cavalry is near: get behind the closest friendly infantry, on
+//           the side away from the riders (straight away from them if there is none);
+//   close - an enemy archer can hit it and it can hit nobody: walk up until it can
+//           shoot back, unless that spot is next to enemy infantry or cavalry.
+// Dodge wins. Both HOLD on arrival and are lifted once their reason is gone.
+// Backing out of the enemy's range was tried and rejected: they stop shooting.
+const AI_ARCHER_DODGE_R      = 260;  // riders this close trigger a dodge
+const AI_ARCHER_DODGE_CLEAR  = 380;  // and must be this far off before it ends
+const AI_ARCHER_BEHIND       = 110;  // px past the sheltering infantry unit
+const AI_ARCHER_SHELTER_MAX  = 900;  // infantry further away than this is no shelter
+const AI_ARCHER_CLOSE_FRAC   = 0.8;  // stop at this share of its own range
+const AI_ARCHER_CLOSE_SLACK  = 60;   // extra px before a close-in is called off
+const AI_ARCHER_CLOSE_DANGER = 130;  // no closing in to within this of melee/cavalry
+function _archerRangeOf(s) {
+  return (s.isSlinger ? SLING_SHOOT_RANGE : ARCHER_SHOOT_RANGE) * archerRangeMult(s);
+}
+function _aiOrderArcher(s, x, y, kind) {
+  // An order counts as done within _waypointReachFor of its point, which would leave
+  // a bowman just out of range. Aim that much further along so it stops ON (x, y).
+  const d = Math.hypot(x - s.container.x, y - s.container.y) || 1;
+  const past = _waypointReachFor({ size: 1 }) / d;
+  const px = x + (x - s.container.x) * past, py = y + (y - s.container.y) * past;
+  const g = _aiAssignMoveGroup([s], [{ x: Phaser.Math.Clamp(px, 300, W - 300), y: Phaser.Math.Clamp(py, 280, H - 280) }]);
+  g.holdAtEnd = true;
+  g._aiDodge  = kind === 'dodge';   // updateArcher lets a dodge outrank the duel-loss reform
+  s._aiArcherOrder = kind;
+}
+function _aiReleaseArcher(s) {
+  if (!s._aiArcherOrder) return;
+  if (s._moveGroup && s._moveGroup.soldiers) s._moveGroup.soldiers.delete(s);
+  s._moveGroup = null;
+  s._movePathIdx = 0;
+  s._orderOverride = null;          // back to the army's order
+  s._aiArcherOrder = null;
+}
+function _aiManageArchers() {
+  const archers = [], shelter = [], foes = [];
+  for (const s of soldiers) {
+    if (!s.alive || !s.container?.active) continue;
+    if (s.team === 'A') { if (!s.isRouting) foes.push(s); }
+    else if (s.kind === 'archer') archers.push(s);
+    else if (s.kind === 'melee' && !s.isRouting) shelter.push(s);
+  }
+  const dist = (a, b) => Math.hypot(a.container.x - b.container.x, a.container.y - b.container.y);
+  const nearest = (s, list) => {
+    let u = null, d = Infinity;
+    for (const e of list) { const x = dist(s, e); if (x < d) { d = x; u = e; } }
+    return { u, d };
+  };
+  const riders   = foes.filter(e => e.kind === 'cavalry');
+  const shooters = foes.filter(e => e.kind === 'archer');
+  const fighters = foes.filter(e => e.kind === 'cavalry' || e.kind === 'melee');
+  // A side ordered back, or one that lost the ranged duel, does not walk forward.
+  const mayClose = !_aiState.rangedReformBehind && !_aiState.skirmRetreat;
+
+  for (const s of archers) {
+    if (s.isRouting || enemyOrder === 'fallback') { _aiReleaseArcher(s); continue; }
+
+    const r = nearest(s, riders);
+    if (r.d < AI_ARCHER_DODGE_R) {
+      const m = nearest(s, shelter);
+      const from = m.d < AI_ARCHER_SHELTER_MAX ? m.u : s;
+      const push = from === s ? AI_ARCHER_DODGE_R : AI_ARCHER_BEHIND;
+      const d = dist(from, r.u) || 1;
+      _aiOrderArcher(s, from.container.x + (from.container.x - r.u.container.x) / d * push,
+                        from.container.y + (from.container.y - r.u.container.y) / d * push, 'dodge');
+      continue;
+    }
+    if (s._aiArcherOrder === 'dodge' && r.d < AI_ARCHER_DODGE_CLEAR) continue;
+
+    const slack = s._aiArcherOrder === 'close' ? AI_ARCHER_CLOSE_SLACK : 0;
+    const t = nearest(s, shooters.filter(e => dist(s, e) <= _archerRangeOf(e) + slack));
+    const range = _archerRangeOf(s);
+    if (mayClose && t.u && nearest(s, foes).d > range) {
+      const k = range * AI_ARCHER_CLOSE_FRAC / (t.d || 1);
+      const x = t.u.container.x + (s.container.x - t.u.container.x) * k;
+      const y = t.u.container.y + (s.container.y - t.u.container.y) * k;
+      if (!fighters.some(e => Math.hypot(e.container.x - x, e.container.y - y) < AI_ARCHER_CLOSE_DANGER)) {
+        _aiOrderArcher(s, x, y, 'close');
+        continue;
+      }
+    }
+    _aiReleaseArcher(s);
+  }
+}
+
 // Public entry point: called every frame from update(). Internal throttle
 // keeps the heavy work to once per tacticalTickFrames frames.
 function tickEnemyAI(time) {
@@ -15224,6 +15311,7 @@ function tickEnemyAI(time) {
     if (skirmishB) skirmishB = false;
     enemyOrder = 'charge';
   }
+  _aiManageArchers();                   // #6: after the order is settled; touches archers only, so it competes with none of the above
   // Player AI takeover when general is dead — drives globalOrder via the
   // player's own faction doctrine. (Move-order flanks are not auto-launched
   // for team A; the AI just runs the order state machine on the player's
