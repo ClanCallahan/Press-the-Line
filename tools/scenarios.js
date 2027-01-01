@@ -411,6 +411,29 @@ function LOAD_GOOD_SAVE(id, page, where) {
     ] };
 }
 
+/* AI cavalry guards and infantry blocks. Only AI cavalry and called-out blockers walk. The AI melee line stands at x 2900, its general at 2960,1500. */
+function AI_GUARDS(id, title, script, checks) {
+  return {
+    id: id, title: title, covers: ['AUDIT §2.24'],
+    session: { playerSide: 'persia', armyTroops: { saparabara: 4, medianCav: 4 }, enemyTroops: { hoplite: 8, hippeus: 4 } },
+    local: { seenBattleBriefing: true, showCoachMarks: false },
+    url: 'line-battle.html?from=map&roadBattle=1&defenseMode=1&dryField=1&mapType=small&city=Sardis', waitFor: LAUNCH_AND_DEPLOY,
+    setup:
+      'var none = function(){}; _aiInitFlanking = _aiManageFlanks = _aiManageBreach = _aiManageMeleeConcentration = _aiUpdateOrder = none;' +
+      'var bs = baseSpeedFor; baseSpeedFor = function(s){ return s.team === "A" ? 0 : bs(s); };' +
+      'applyDamage = none; globalOrder = "hold"; enemyOrder = "hold"; skirmishOrderA = false; skirmishB = false;' +
+      'window.__of = function(t, k){ return soldiers.filter(function(s){ return s.team === t && s.kind === k; }); };' +
+      'window.__at = function(s, x, y){ s.container.x = x; s.container.y = y; };' +
+      'soldiers.forEach(function(s, i){ _detachFromLine(s); window.__at(s, s.team === "A" ? 600 : 2900, 400 + i * 150); });' +
+      'window.__gen = window.__of("B", "general")[0]; window.__cav = window.__of("B", "cavalry"); window.__inf = window.__of("B", "melee"); window.__pc = window.__of("A", "cavalry"); window.__pm = window.__of("A", "melee");' +
+      'window.__inf.forEach(function(s, i){ window.__at(s, i < 4 ? 2850 : 2950, 1900 + (i % 4) * 150); }); window.__cav.forEach(function(s, i){ window.__at(s, 3300, 1350 + i * 100); });' +
+      'window.__put = function(l, x, y){ l.forEach(function(s, i){ window.__at(s, x, y + i * 70); }); };' +
+      'window.__seen = { guard: 0, block: 0, fight: 0 };' +
+      'window.__run = function(n){ for (var i = 0; i < n; i++) { window.__at(window.__gen, 2960, 1500); gameScene.sys.step(window.__t += 16.7, 16.7);' +
+      ' if (window.__cav.some(function(s){ return s._genGuard; })) window.__seen.guard++; if (_aiState.blockGroup) window.__seen.block++; if (window.__cav.some(function(s){ return s.isEngaged; })) window.__seen.fight++; } };' + script,
+    checks: checks
+  };
+}
 var SCENARIOS = [
 
   /* ── Smoke: do the two big pages boot at all? ───────────────────────────
@@ -1720,7 +1743,20 @@ var SCENARIOS = [
     'window.__at(window.__cav[0], a[0].container.x, a[0].container.y - 200); window.__run(35); window.__had = a[0]._aiArcherOrder; enemyOrder = "fallback"; window.__run(35);',
     [ { name: 'it gets behind the infantry',                 expr: 'window.__y > 1330', expect: true },
       { name: 'a new threat gives it a new order',           expr: 'window.__had', expect: 'dodge' },
-      { name: 'a general retreat cancels it',                expr: 'window.__a[0]._aiArcherOrder || null', expect: null } ])
+      { name: 'a general retreat cancels it',                expr: 'window.__a[0]._aiArcherOrder || null', expect: null } ]),
+  AI_GUARDS('s2-24-no-false-guard', 'Fighting at the front does not pull AI cavalry or infantry back to guard',
+    /* player horse and foot within 300 px of the AI general, but still in front of his line */
+    'window.__put(window.__pc, 2740, 1380); window.__put(window.__pm, 2700, 1380); window.__run(600);',
+    [ { name: 'no cavalry is put on guard',                  expr: 'window.__seen.guard', expect: 0 },
+      { name: 'no infantry is sent to block',                expr: 'window.__seen.block', expect: 0 } ]),
+  AI_GUARDS('s2-24-guards-attack', 'Player cavalry past the AI line is met by guards that attack it',
+    /* four riders 220 px behind the AI general. Guards post 120 px out, so they only reach the riders by charging */
+    'window.__put(window.__cav, 3300, 700); window.__put(window.__pc, 3180, 1395); window.__run(900); var s = window.__seen; window.__was = { guard: s.guard, block: s.block, fight: s.fight };' +
+    'window.__put(window.__pc, 600, 1400); window.__run(120);',
+    [ { name: 'cavalry is sent to guard him',                expr: 'window.__was.guard > 0', expect: true },
+      { name: 'the guards attack the riders',                expr: 'window.__was.fight > 0', expect: true },
+      { name: 'infantry still blocks',                       expr: 'window.__was.block > 0', expect: true },
+      { name: 'guards and blockers stand down afterwards',   expr: '!_aiState.blockGroup && !window.__cav.some(function(s){ return s._genGuard || s._orderOverride === "hold"; })', expect: true } ])
 ];
 
 

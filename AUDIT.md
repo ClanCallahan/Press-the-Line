@@ -1242,7 +1242,7 @@ accept a city that is neutral.
 
 
 ### 2.24 To revisit: the AI's orders during combat, archers first
-**ARCHERS FIXED 2026-12-31 (owner choice); the melee and cavalry orders are still to review.**
+**FIXED: archers 2026-12-31, guards and blocks 2027-01-01 (owner choices).**
 `line-battle.html`. Anchors: `function _aiManageArchers`, `_aiAssignMoveGroup(`, `function _aiManageBlockingLine`, `skirmishB`,
 `_aiState.rangedReformBehind`
 
@@ -1272,8 +1272,51 @@ enemy's range (they stop dealing damage). An order counts as done about 60 px sh
 point, which left bowmen just out of range, so `_aiOrderArcher` aims past the spot.
 Guarded by `s2-24-close-in`, `s2-24-dodge` and `s2-24-dodge-after-duel`.
 
-**Still open:** review the melee and cavalry orders the same way: measure first, then get the
-owner's OK on the behaviour.
+**Melee and cavalry, measured 2027-01-01** the same way. The AI general patrols 55 px behind his
+own line, so any ordinary clash counted as "general in danger": up to four cavalry stood guard
+nearly all battle (the whole wing of a basic Greek garrison), and infantry kept being called
+off to form blocks, over half of which never fought.
+
+**Now:** `_aiPastOwnLine` decides what threatens the rear. Only player melee or cavalry level with
+or past the AI melee line (its mean x) bring out guards, and only such cavalry bring out a block.
+Guards charge when they arrive instead of standing (`holdAtEnd = false`) and **stay on the charge**
+afterwards, like a finished flank. Sending them back to the army's order after each alarm was tried
+and cost a third of their damage on a wing attack.
+
+Evenly matched Persian army (42 units against 44, general included) against the Greek AI, 150 s,
+same random seeds before and after:
+
+| Attack (battles each) | Player strength left | AI strength left | AI cavalry damage |
+|---|---|---|---|
+| Head-on (3) | 53% -> 39% | 80% -> 80% | 410 -> 1,680 |
+| Massed on one wing (6) | 53% -> 52% | 71% -> 66% | 1,620 -> 2,190 |
+| Cavalry raid on the general (2) | 51% -> 46% | 73% -> 76% | 1,630 -> 2,130 |
+
+The general died in both raids before and in one of two after. Persian AI, head-on (2): player
+39% -> 44%, AI 72% -> 70%, too few battles to call a change.
+
+Then 10 head-on attacks as each faction, two per city size, with the player outnumbering the
+garrison (14 against 8 up to 240 against 180, generals not counted). Player / AI strength left:
+
+| City | As Persia | As Greece |
+|---|---|---|
+| small | 69/70 -> 64/70 | 82/26 -> 85/21 |
+| medium | 64/67 -> 61/59 | 75/37 -> 78/36 |
+| large | 72/61 -> 64/64 | 83/31 -> 81/39 |
+| massive | 69/58 -> 63/64 | 84/32 -> 83/32 |
+| capital | 73/67 -> 73/68 | 81/42 -> 81/43 |
+
+So head-on attacks as Persia got clearly harder when the sides are even and about 6 points harder
+when the player outnumbers a garrison below capital size; capitals, and attacks as Greece, did not
+change. Wing attacks cost the AI slightly more than before. A scripted army needs its lines drawn:
+the default line is too short for a big army and silently leaves units out.
+Guarded by `s2-24-no-false-guard` and `s2-24-guards-attack`.
+
+**Left alone:** breach and melee concentration already work (most such orders reach a fight in
+1-2 s). Persian cavalry does well without flank orders; making its heavy cavalry flank made the
+AI weaker. **Known, not fixed:** flank riders can aim about 550 px short of the player's line
+(the path is clamped to the player's half); fixing it gave mixed results. The Greek one-time
+cavalry intercept can ride to an empty spot.
 
 ## 3. S3 — fragile
 
@@ -2421,7 +2464,7 @@ and shout slotting). Sixteen beats in total.
 
 ## 8. The audit plan
 
-**Come back to:** the AI's melee and cavalry orders during combat (§2.24, owner request; archers are done).
+~~**Come back to:** the AI's orders during combat~~ - reviewed and done 2027-01-01 (§2.24).
 
 Agreed with the owner on 2026-12-25. Five phases, each with an exit criterion.
 **Fixing is phase 3** — the register is not trustworthy enough to fix from until
