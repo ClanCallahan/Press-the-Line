@@ -2830,7 +2830,7 @@ const FACTION_DOCTRINE = {
       chargeEnemyStrengthMax:  0.50,     // charge only when enemy ≤50% strength...
       chargeOwnStrengthMin:    0.70,     // ...and we're still ≥70%
       fallbackOwnStrengthMax:  0.35,
-      tacticalTickFrames:      30
+      tacticalTickMs:          500
     },
     flanking: {
       defaultActive:   false,            // cavalry holds flanks at start
@@ -2858,7 +2858,7 @@ const FACTION_DOCTRINE = {
       chargeOwnStrengthMin:    0.50,
       fallbackOwnStrengthMax:  0.50,
       meleeChargeUnderFireSec: 3,        // after the ranged retreat, exposed melee charges ≤3s after player arrows hit it
-      tacticalTickFrames:      30
+      tacticalTickMs:          500
     },
     flanking: {
       defaultActive:   true,             // both wings launched at battle start
@@ -14178,7 +14178,7 @@ const OPENING_RANGED_MATCH_SPEED = 72; // horse archers advance at this (foot-ar
 let _aiState = {
   initialized:            false,
   battleStartTime:        0,
-  lastTickFrame:         -999,
+  lastTick:              -999999, // scaledTime of the last AI think
   lastOrderChange:        0, // hysteresis for B-team enemyOrder
   lastOrderChangeA:       0, // hysteresis for A-team globalOrder when AI takes over
   flankGroups:            { top: null, bottom: null }, // _moveGroup refs
@@ -14209,7 +14209,7 @@ function _aiResetState() {
   _activeDoctrines.B = null;
   _aiState.initialized            = false;
   _aiState.battleStartTime        = 0;
-  _aiState.lastTickFrame          = -999;
+  _aiState.lastTick               = -999999;
   _aiState.lastOrderChange        = 0;
   _aiState.lastOrderChangeA       = 0;
   _aiState.flankGroups            = { top: null, bottom: null };
@@ -15238,7 +15238,8 @@ function _aiManageArchers() {
 }
 
 // Public entry point: called every frame from update(). Internal throttle
-// keeps the heavy work to once per tacticalTickFrames frames.
+// keeps the heavy work to once per tacticalTickMs of game time - not every N
+// frames, which made the AI think faster on a fast display (AUDIT.md 5.3).
 function tickEnemyAI(time) {
   if (!battleStarted || battleOver) return;
   const sm = activeDoctrine('B').stateMachine;
@@ -15249,9 +15250,11 @@ function tickEnemyAI(time) {
     _aiState.lastOrderChange = time - 2000;  // allow immediate order pick
     _aiInitFlanking();
   }
-  const tickFrames = sm.tacticalTickFrames || 30;
-  if (_frameCount - _aiState.lastTickFrame < tickFrames) return;
-  _aiState.lastTickFrame = _frameCount;
+  const tickMs = sm.tacticalTickMs || 500;
+  const since = time - _aiState.lastTick;
+  if (since < tickMs) return;
+  // Carry the remainder, so the average pace is exact at any frame rate
+  _aiState.lastTick = since < tickMs * 2 ? _aiState.lastTick + tickMs : time;
 
   const state = _aiComputeBattleState(time);
   _aiState.bMeleeLineX = state.bMeleeCount > 0 ? state.bMx : null;

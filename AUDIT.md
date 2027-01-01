@@ -2260,6 +2260,15 @@ three `allies.some` scans inside `moveUnit` *per unit*, `flushDamageTickers`,
 `allies.some` scans are the worst of them: O(n²) per frame.
 
 ### 5.2 The campaign simulation is frame-rate dependent
+**FIXED 2027-01-01, after being measured:** a year took 30 s at 30 Hz, 15 s at 60,
+7.5 s at 120 and 6.3 s at 144; it now takes 15 s at all four. `ancient-map.html`, anchor
+`function stepClock()`. The clock owes real time and pays it in the same fixed 1/60 s
+steps as before, so no speed, attrition or crossing maths changed. Both army loops run
+inside that step (`tickArmies`, `tickMovement`; the second used to have its own redraw
+loop). A frame pays at most 6 steps, so below about 10 redraws a second the map still
+runs slow. Route lines are drawn once per redraw, not per step (`_clockStepping`): they
+are the dearest part of a march and used to be rebuilt twice. Guarded by `s5-2-map-clock-real-time`. Original entry:
+
 **CONFIRMED.** `ancient-map.html` — anchor
 `sessionStorage.setItem('orbitAngle', angle);`
 
@@ -2273,6 +2282,11 @@ timestep. Probably the highest-impact single fix in the repo: it changes
 perceived game pacing on every high-refresh display.
 
 ### 5.3 The tactical AI thinks faster on a fast display
+**FIXED 2027-01-01.** `line-battle.html`, anchor `tacticalTickMs`. The AI re-plans every
+500 ms of game time, the old 60 Hz pace, and not at all while the tutorial pauses the
+battle. Guarded by `s5-3-ai-thinks-in-real-time`. Still per frame: `assignMeleeTargets`
+runs every 3rd frame for both sides. Original entry:
+
 **CONFIRMED.** `line-battle.html` — anchor
 `_frameCount - _aiState.lastTickFrame < tickFrames`
 
