@@ -14683,8 +14683,16 @@ function _aiManageFlanks(state, time) {
   });
 }
 
-// #4 Shield the general. When player units close on the AI general, pull free
-// cavalry into a screen between the threat and the general. Two tiers:
+// The AI general stands just behind his own line, so ordinary front-line fighting
+// is always near him. Only player units PAST the AI melee line threaten the rear;
+// counting the rest kept the cavalry on guard all battle (AUDIT.md 2.24).
+function _aiPastOwnLine(s, state) {
+  return !state.bMeleeCount || s.container.x >= state.bMx;
+}
+
+// #4 Shield the general. When player melee or cavalry get past the AI line and
+// close on the AI general, pull free cavalry between them and him, then charge.
+// Two tiers:
 // developing (≥ AI_GEN_THREAT_MIN enemies inside AI_GEN_THREAT_R) uses only
 // FREE cavalry; severe (any enemy inside AI_GEN_THREAT_CLOSE) may also recall
 // the NEARER committed flank hook to guard duty — but only then, so a single
@@ -14692,7 +14700,7 @@ function _aiManageFlanks(state, time) {
 // Guards are flagged (s._genGuard) so flank/breach tasking leaves them alone;
 // the screen re-forms on a cooldown while the threat persists (releasing and
 // re-picking, so it tracks a moving threat), and everything releases back to
-// doctrine once no enemy remains within the clear radius.
+// doctrine once no threat remains within the clear radius.
 function _aiReleaseGenGuards() {
   for (const s of soldiers) {
     if (!s._genGuard) continue;
@@ -14702,7 +14710,9 @@ function _aiReleaseGenGuards() {
       s._moveGroup = null;
       s._movePathIdx = 0;
     }
-    if (s._orderOverride === 'hold') s._orderOverride = null;  // resume doctrine
+    // A posted guard resumes doctrine. One that has charged stays on the charge, like a
+    // finished flank: recalling it cost the AI a third of its cavalry damage (AUDIT.md 2.24).
+    if (s._orderOverride === 'hold') s._orderOverride = null;
   }
 }
 
@@ -14715,7 +14725,7 @@ function _aiShieldGeneral(state, time) {
   let n = 0, cx = 0, cy = 0, nearest = Infinity, nClear = 0;
   for (const s of soldiers) {
     if (!s.alive || !s.container?.active) continue;
-    if (s.team !== 'A' || s.kind === 'general') continue;
+    if (s.team !== 'A' || s.kind === 'general' || s.kind === 'archer' || !_aiPastOwnLine(s, state)) continue;
     const d = Math.hypot(s.container.x - gp.x, s.container.y - gp.y);
     if (d <= AI_GEN_THREAT_R) { n++; cx += s.container.x; cy += s.container.y; if (d < nearest) nearest = d; }
     if (d <= AI_GEN_THREAT_R * AI_GEN_THREAT_CLEAR_MULT) nClear++;
@@ -14778,7 +14788,7 @@ function _aiShieldGeneral(state, time) {
   picks = picks.slice(0, AI_GEN_GUARD_MAX);
 
   const g = _aiAssignMoveGroup(picks, [{ x: px, y: py }]);
-  if (g) { g.holdAtEnd = true; g._genScreen = true; }   // hold the screen on arrival
+  if (g) { g.holdAtEnd = false; g._genScreen = true; }   // charge the threat on arrival
   for (const s of picks) s._genGuard = true;
   _aiState.lastGenScreen = time;
 }
@@ -14983,12 +14993,12 @@ function _aiManageBlockingLine(state, time) {
   if (an >= AI_BLOCK_ASSET_MIN_ARCHERS) assets.push({ x: ax / an, y: ay / an });
   if (!assets.length) { _aiReleaseBlockers(); return; }
 
-  // Threat sweep: player cavalry near any asset. nClear counts the wider
+  // Threat sweep: player cavalry past the AI line and near any asset. nClear counts the wider
   // release radius so the block doesn't flicker at the trigger boundary.
   const aCav = [];
   for (const s of soldiers) {
     if (!s.alive || !s.container?.active) continue;
-    if (s.team !== 'A' || s.kind !== 'cavalry') continue;
+    if (s.team !== 'A' || s.kind !== 'cavalry' || !_aiPastOwnLine(s, state)) continue;
     aCav.push(s);
   }
   let nClear = 0, bestAsset = null, bestThreatD = Infinity;

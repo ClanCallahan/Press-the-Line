@@ -352,7 +352,7 @@ timer. Its per-tick order is a priority encoding and must not be rearranged:
 
 ```
 state = _aiComputeBattleState(time)
-_aiShieldGeneral          // #4 — "defense grabs cavalry before offense does"
+_aiShieldGeneral          // #4 — "defense grabs cavalry before offense does"; only units past the AI line count (AUDIT.md 2.24)
 _aiManageFlanks           // #1
 _aiManageBlockingLine     // #5 — "defense claims melee before offense"
 _aiManageBreach           // #3 — "breach pour pre-empts the ordinary peel"
