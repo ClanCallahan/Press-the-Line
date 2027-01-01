@@ -1283,7 +1283,8 @@ Guards charge when they arrive instead of standing (`holdAtEnd = false`) and **s
 afterwards, like a finished flank. Sending them back to the army's order after each alarm was tried
 and cost a third of their damage on a wing attack.
 
-Strong Persian army against the Greek AI, 150 s, same random seeds before and after:
+Evenly matched Persian army (42 units against 44, general included) against the Greek AI, 150 s,
+same random seeds before and after:
 
 | Attack (battles each) | Player strength left | AI strength left | AI cavalry damage |
 |---|---|---|---|
@@ -1294,7 +1295,21 @@ Strong Persian army against the Greek AI, 150 s, same random seeds before and af
 The general died in both raids before and in one of two after. Persian AI, head-on (2): player
 39% -> 44%, AI 72% -> 70%, too few battles to call a change.
 
-So head-on attacks got harder and wing attacks cost the AI slightly more than before.
+Then 10 head-on attacks as each faction, two per city size, with the player outnumbering the
+garrison (14 against 8 up to 240 against 180, generals not counted). Player / AI strength left:
+
+| City | As Persia | As Greece |
+|---|---|---|
+| small | 69/70 -> 64/70 | 82/26 -> 85/21 |
+| medium | 64/67 -> 61/59 | 75/37 -> 78/36 |
+| large | 72/61 -> 64/64 | 83/31 -> 81/39 |
+| massive | 69/58 -> 63/64 | 84/32 -> 83/32 |
+| capital | 73/67 -> 73/68 | 81/42 -> 81/43 |
+
+So head-on attacks as Persia got clearly harder when the sides are even and about 6 points harder
+when the player outnumbers a garrison below capital size; capitals, and attacks as Greece, did not
+change. Wing attacks cost the AI slightly more than before. A scripted army needs its lines drawn:
+the default line is too short for a big army and silently leaves units out.
 Guarded by `s2-24-no-false-guard` and `s2-24-guards-attack`.
 
 **Left alone:** breach and melee concentration already work (most such orders reach a fight in
