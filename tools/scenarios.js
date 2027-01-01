@@ -1794,8 +1794,66 @@ var SCENARIOS = [
       { name: 'no save panel warning',                       expr: 'window.__panel', expect: 'silent' } ]),
   AUTOSAVE('s3-17-tutorial-quiet', 'The tutorial, which never autosaves, shows no warning', true, { tutorialActive: true, tutorialStep: 'set-tax' },
     [ { name: 'nothing was saved',                           expr: 'window.__saved', expect: false },
-      { name: 'no New Year warning',                         expr: 'window.__first', expect: 'silent' } ])
+      { name: 'no New Year warning',                         expr: 'window.__first', expect: 'silent' } ]),
+
+  /* 5.2: redraws are delivered by hand at a chosen rate, so this does not depend on the
+     real display. It waits until it holds the clock itself and the map's opening zoom, which pauses
+     the clock, is over: on a slow machine both come late. Two seconds of any display must move the year and both armies the same. */
+  {
+    id: 's5-2-map-clock-real-time', title: 'The campaign runs at one speed on every display', covers: ['AUDIT §5.2'],
+    session: { playerSide: 'greece', difficulty: 'normal', mapYear: 490, treasury: 100000, taxRate: 8, orbitAngle: 30,
+      armies: [{ cityName: 'Athens', lat: 20, lon: 20, uid: 1, troops: { hoplite: 1 }, xp: { hoplite: [] }, moving: true, movePath: [[20, 20], [20, 60]], moveWpIdx: 0, moveSegProg: 0 }],
+      enemyArmies: [{ cityName: 'Susa', lat: 45, lon: 20, faction: 'P', role: 'garrison', troops: { saparabara: 1 }, xp: {}, movePath: [[45, 20], [45, 60]], moveSegIdx: 0, moveFrac: 0, moveAction: 'move', moveDestName: 'Susa' }] },
+    local: { seenMapBriefing: true, showCoachMarks: false },
+    url: 'ancient-map.html',
+    waitFor: '(function(){ if (typeof window.tickArmies !== "function" || typeof window.toggleTime !== "function") return false;' +
+      ' if (!window.__q) { window.__q = []; window.__qt = Date.now(); window.requestAnimationFrame = function(f){ return window.__q.push(f); }; }' +
+      ' return Date.now() - window.__qt > 400 && !window._zoomFreeze && window.__q.some(function(f){ return f.name === "tick"; }); })()',
+    setup:
+      'window._zoomFreeze = false; var now = performance.now() + 1000; var frame = function(ms){ now += ms; var q = window.__q; window.__q = []; q.forEach(function(f){ f(now); }); };' +
+      'var see = function(){ return [parseFloat(sessionStorage.getItem("orbitAngle")), JSON.parse(sessionStorage.getItem("armies"))[0].lon, JSON.parse(sessionStorage.getItem("enemyArmies"))[0].lon]; };' +
+      'frame(16); window.toggleTime(); frame(16); window.__r = {};' +
+      'var arrows = 0, mk = L.marker; L.marker = function(p, o){ if (o && o.icon && o.icon.options.className === "ptl-route-arrow") arrows++; return mk.apply(this, arguments); };' +
+      'window.renderRoutes(); var one = arrows; arrows = 0; frame(100); window.__draws = Math.round(arrows / one); L.marker = mk;' +
+      '[30, 60, 120, 144].forEach(function(hz){ var a = see(); for (var i = 0; i < hz * 2; i++) frame(1000 / hz); var b = see();' +
+      '  window.__r[hz] = [b[0] - a[0], (b[1] - a[1]) * 10, (b[2] - a[2]) * 10]; });' +
+      /* 2 s is 48 degrees of year and 1.667 map units of march, x1.2 for the lighter AI army; a step either way is allowed */
+      'window.__ok = function(hz){ var r = window.__r[hz]; return Math.abs(r[0] - 48) < 0.9 && Math.abs(r[1] - 16.67) < 0.3 && Math.abs(r[2] - 20) < 0.3 ? "same" : r.map(function(v){ return v.toFixed(1); }).join(" / "); };' +
+      'var s0 = see()[0]; frame(60000); window.__stall = see()[0] - s0;' +
+      'var n = 0; while (window.isTimeRunning() && n++ < 500) frame(100); frame(100); frame(100);' +
+      'window.__end = see()[0]; window.__year = sessionStorage.getItem("mapYear");',
+    checks: [
+      { name: '30 redraws a second: year, player army and AI army', expr: 'window.__ok(30)', expect: 'same' },
+      { name: '60 a second',                                 expr: 'window.__ok(60)', expect: 'same' },
+      { name: '120 a second',                                expr: 'window.__ok(120)', expect: 'same' },
+      { name: '144 a second',                                expr: 'window.__ok(144)', expect: 'same' },
+      { name: 'a redraw that catches up several steps draws the routes once', expr: 'window.__draws', expect: 1 },
+      { name: 'a one-minute stall does not jump ahead',      expr: 'window.__stall < 2.5', expect: true },
+      { name: 'on a slow display the new year still stops the clock at once', expr: 'window.__end > 269.4 && window.__end < 269.9', expect: true },
+      { name: 'and counts one year',                         expr: 'window.__year', expect: '489' }
+    ]
+  },
+  {
+    id: 's5-3-ai-thinks-in-real-time', title: 'The battle AI re-plans at one pace on every display', covers: ['AUDIT §5.3'],
+    session: { playerSide: 'persia', armyTroops: { saparabara: 4 }, enemyTroops: { hoplite: 4 } },
+    local: { seenBattleBriefing: true, showCoachMarks: false },
+    url: 'line-battle.html?from=map&roadBattle=1&defenseMode=1&dryField=1&mapType=small&city=Sardis', waitFor: LAUNCH_AND_DEPLOY,
+    setup:
+      'applyDamage = function(){}; baseSpeedFor = function(){ return 0; }; window.__n = 0;' +
+      'var cs = _aiComputeBattleState; _aiComputeBattleState = function(t){ window.__n++; return cs(t); };' +
+      'window.__think = function(hz){ window.__n = 0; for (var i = 0; i < hz * 6; i++) gameScene.sys.step(window.__t += 1000 / hz, 1000 / hz); return Math.abs(window.__n - 12) <= 1 ? "12 in 6 s" : window.__n; };' +
+      'window.__r = { 30: __think(30), 60: __think(60), 120: __think(120), 144: __think(144) };' +
+      'gameSpeed = 0; window.__n = 0; for (var i = 0; i < 120; i++) gameScene.sys.step(window.__t += 16.7, 16.7); window.__frozen = window.__n; gameSpeed = 1;',
+    checks: [
+      { name: 'at 30 frames a second',                       expr: 'window.__r[30]', expect: '12 in 6 s' },
+      { name: 'at 60',                                       expr: 'window.__r[60]', expect: '12 in 6 s' },
+      { name: 'at 120',                                      expr: 'window.__r[120]', expect: '12 in 6 s' },
+      { name: 'at 144',                                      expr: 'window.__r[144]', expect: '12 in 6 s' },
+      { name: 'it does not think while the tutorial pauses the battle', expr: 'window.__frozen', expect: 0 }
+    ]
+  }
 ];
+
 
 
 if (typeof window !== 'undefined') { window.SCENARIOS = SCENARIOS; window.RAW_SESSION_KEYS = RAW_SESSION_KEYS; }

@@ -2852,6 +2852,9 @@ function troopIconSVG(sub, px) {
     // routes already on screen track the gesture correctly, so keep them and
     // re-render once the freeze thaws.
     if (window._zoomFreeze) { _routesDirtyDuringZoom = true; return; }
+    // Rebuilding every arrow is the dearest part of a march. Inside a clock step
+    // it is skipped: tick() draws once after the steps, however many it ran.
+    if (window._clockStepping) return;
     routeLayerGroup.clearLayers();
     armies.forEach(function(a) {
       if (!a.moving || !a.movePath || a.movePath.length < 2) return;
@@ -3368,7 +3371,7 @@ function troopIconSVG(sub, px) {
     return true;
   }
 
-  // Advance all moving armies by one frame — called from orrery tick when timeRunning
+  // Advance all moving armies by one clock step — called from orrery stepClock when timeRunning
   window.tickArmies = function() {
     var changed = false, posOnly = true; // posOnly=true while only positions change
 
@@ -5052,7 +5055,7 @@ function troopIconSVG(sub, px) {
 
   // ── Army Movement System ──────────────────────────────────────────────────
   // Speed: Sinope [42.02,35.15] → Byzantium [41.02,28.98] in half an orbit.
-  // Half orbit = 180 / SPEED(0.4) = 450 rAF frames.
+  // Half orbit = 180 / SPEED(0.4) = 450 clock steps (1/60 s each, see tick()).
   // Euclidean dist in lat/lon ≈ sqrt(1² + 6.17²) ≈ 6.25 units.
   var ARMY_BASE_SPEED   = 6.25 / 450;        // ≈ 0.01389 lat/lon per frame
   var ARMY_ROYAL_SPEED  = ARMY_BASE_SPEED * 1.5;
@@ -5566,13 +5569,13 @@ function troopIconSVG(sub, px) {
     }
   }
 
-  // rAF movement loop
-  (function movementLoop() {
+  // One step of supply, enemy marches and road contact. Called by the orrery
+  // clock, so it always keeps pace with the year (AUDIT.md 5.2).
+  window.tickMovement = function() {
     tickArmyMovement();
     tickEnemyMovement();
     checkArmyContact();
-    requestAnimationFrame(movementLoop);
-  })();
+  };
 
   // Show replenishment popup if returning from a lost battle.
   // Re-validate the army still exists when the timeout fires — defense-loss
@@ -14185,8 +14188,16 @@ input[type="range"]:focus-visible::-webkit-slider-thumb { box-shadow:0 0 0 2px r
   }
   if (yearEl) yearEl.textContent = formatYear(mapYear);
 
-  function tick() {
-    if (timeRunning && !window._zoomFreeze) {
+  // The campaign runs in fixed steps of 1/60 s of real time, not one step per
+  // screen redraw: otherwise a 120 Hz display plays at double speed (AUDIT.md
+  // 5.2). Every per-step amount (SPEED, army speeds, attrition) is unchanged.
+  // A frame runs at most MAX_STEPS, so a stall or a hidden tab never jumps.
+  var STEP_MS = 1000 / 60, STEP_SLACK = 2, MAX_STEPS = 6;
+  var lastFrame = null, owed = 0;
+  function clockRuns() { return timeRunning && !window._zoomFreeze; }
+
+  function stepClock() {
+    if (clockRuns()) {
       angle = (angle + SPEED) % 360;
       sessionStorage.setItem('orbitAngle', angle);
       // Year tick at 12 o'clock crossing
@@ -14208,8 +14219,22 @@ input[type="range"]:focus-visible::-webkit-slider-thumb { box-shadow:0 0 0 2px r
         updateTopSand(pileLevel);
       }
     }
+    if (clockRuns() && window.tickArmies) window.tickArmies();
+    if (clockRuns() && window.tickMovement) window.tickMovement();
+  }
+
+  function tick(now) {
+    if (lastFrame === null) lastFrame = now;
+    owed = clockRuns() ? Math.min(owed + Math.max(0, now - lastFrame), STEP_MS * MAX_STEPS) : 0;
+    lastFrame = now;
+    // Any step can stop time (new year, arrival, battle): re-test before each.
+    // The slack keeps a steady 60 Hz display at exactly one step per redraw.
+    while (owed >= STEP_MS - STEP_SLACK && clockRuns()) {
+      owed -= STEP_MS;
+      window._clockStepping = true;
+      try { stepClock(); } finally { window._clockStepping = false; }
+    }
     if (earthEl) earthEl.style.transform = 'rotate(' + angle + 'deg)';
-    if (timeRunning && !window._zoomFreeze && window.tickArmies) window.tickArmies();
     if (window.renderRoutes) window.renderRoutes();
     requestAnimationFrame(tick);
   }

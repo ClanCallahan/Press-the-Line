@@ -158,10 +158,11 @@ Roughly in file order:
 Time runs **downward** in BCE years starting at 499 (`mapYear`), so "later" means
 a numerically smaller year. Anything comparing years must respect that.
 
-**The campaign loop is raw per-frame, not delta-timed.** The rAF loop advances
-the year over a fixed ~900 frames, so campaign pacing is frame-rate dependent —
-a 120 Hz display runs the campaign at double speed. `orbitAngle` is written to
-sessionStorage every frame. The battle layer, by contrast, is fully delta-time
+**The campaign runs in fixed steps of 1/60 s of real time** (fixed 2027-01-01,
+`AUDIT.md` §5.2). `tick()` pays the time owed by calling `stepClock()`, which advances
+the year (900 steps) and both sides' armies. Put anything that must keep pace with the
+year inside that step, never in its own `requestAnimationFrame` loop. `orbitAngle` is
+written to sessionStorage every step. The battle layer, by contrast, is fully delta-time
 driven with a clamped timestep.
 
 **The year fires on an angle crossing, and the de-bounce latch is derived from
@@ -347,8 +348,8 @@ feature is a binding, not a rewrite.
 
 ### The tactical AI
 
-`tickEnemyAI(time)` runs every `sm.tacticalTickFrames` (30) **frames** — not on a
-timer. Its per-tick order is a priority encoding and must not be rearranged:
+`tickEnemyAI(time)` runs every `sm.tacticalTickMs` (500) of **game time**, whatever the
+frame rate (`AUDIT.md` §5.3). Its per-tick order is a priority encoding and must not be rearranged:
 
 ```
 state = _aiComputeBattleState(time)
