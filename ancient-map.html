@@ -454,6 +454,7 @@ body.ptl-tut-gated #save-btn{ display:none; }   /* hidden until the tutorial end
 #sp-learn-box b{ color:#ffe9b0; }
 #sp-learn-close{ display:block; margin:4px auto 0; background:linear-gradient(180deg,rgba(201,168,76,.28),rgba(201,168,76,.14)); border:1px solid rgba(201,168,76,.6); border-radius:4px; color:#ffe9b0; font:700 11px Georgia,serif; letter-spacing:1px; padding:6px 22px; cursor:pointer; }
 .sp-slot{ border:1px solid rgba(201,168,76,.35); border-radius:6px; padding:10px 12px; margin:9px 0; background:rgba(201,168,76,.05); }
+.autosave-warning{ padding:8px 10px; background:rgba(120,20,10,.25); border:1px solid rgba(255,80,50,.5); border-radius:5px; color:#ffaa88; font-family:Georgia,serif; font-size:12px; line-height:1.5; }
 .sp-slot .sp-title{ font-family:'Cinzel',Georgia,serif; font-size:13px; letter-spacing:1px; color:#f0d870; }
 .sp-slot .sp-meta{ font-family:Georgia,serif; font-size:10px; color:#9a8550; margin-top:2px; min-height:12px; }
 .sp-row{ display:flex; gap:7px; flex-wrap:wrap; margin-top:8px; }
@@ -14479,6 +14480,10 @@ input[type="range"]:focus-visible::-webkit-slider-thumb { box-shadow:0 0 0 2px r
   <div id="newyear-form">
     <h2>✶ A New Year Dawns</h2>
     <span id="ny-year"></span>
+    <div id="ny-autosave-warning" class="autosave-warning" style="display:none;margin-bottom:12px;">
+      <div id="ny-autosave-text"></div>
+      <button id="ny-autosave-silence" type="button" class="sp-btn" style="margin-top:8px;" onclick="window.silenceAutosaveWarning()">Silence This Notice</button>
+    </div>
 
     <div class="ny-section-title">Technologies Unlocked This Year</div>
     <div id="ny-techs"></div>
@@ -14628,6 +14633,19 @@ input[type="range"]:focus-visible::-webkit-slider-thumb { box-shadow:0 0 0 2px r
       .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
   }
 
+  // The player can silence the New Year autosave notice. It stays silent, battles included,
+  // until an autosave works again (ptlAutoSave drops the key), so a new failure still warns.
+  // The save panel keeps showing it. The ptl. prefix keeps the key out of saved games.
+  var _autosaveSilenced = false;   // in case sessionStorage is blocked too
+  function autosaveSilenced() {
+    try { return _autosaveSilenced || sessionStorage.getItem('ptl.autosaveSilenced') === '1'; } catch (e) { return _autosaveSilenced; }
+  }
+  window.silenceAutosaveWarning = function(on) {
+    _autosaveSilenced = on !== false;
+    try { if (_autosaveSilenced) sessionStorage.setItem('ptl.autosaveSilenced', '1'); else sessionStorage.removeItem('ptl.autosaveSilenced'); } catch (e) {}
+    if (_autosaveSilenced) document.getElementById('ny-autosave-warning').style.display = 'none';
+  };
+
   window.showNewYearReport = function() {
     if (window.ptlAutoSave) ptlAutoSave();   // autosave at each new-year boundary (after the tutorial)
     var r = window.lastYearReport;
@@ -14637,6 +14655,13 @@ input[type="range"]:focus-visible::-webkit-slider-thumb { box-shadow:0 0 0 2px r
     if (window.isTimeRunning && window.isTimeRunning() &&
         typeof window.toggleTime === 'function') {
       window.toggleTime();
+    }
+
+    // ptlAutoSave ran just above. If the browser refused it, say so here, while time is stopped.
+    var asw = document.getElementById('ny-autosave-warning');
+    if (asw) {
+      document.getElementById('ny-autosave-text').textContent = window.ptlAutoSaveWarning || '';
+      asw.style.display = (window.ptlAutoSaveWarning && !autosaveSilenced()) ? 'block' : 'none';
     }
 
     var yearEl = document.getElementById('ny-year');
@@ -15630,9 +15655,19 @@ function ptlImportSave(id, fileText) {
   } catch (e) { return false; }
 }
 function ptlAnySave() { for (var i = 0; i < _PTL_SAVE_SLOTS.length; i++) { if (ptlReadSave(_PTL_SAVE_SLOTS[i])) return true; } return false; }
+// Set while the latest autosave was refused (storage full or blocked), cleared by the next
+// one that works. The New Year report and the save panel both show it.
+window.ptlAutoSaveWarning = '';
 function ptlAutoSave() {
   if (ptlGet('tutorialActive', false) === true) return;            // saves begin only after the tutorial
-  ptlWriteSave('auto', 'Autosave');
+  var ok = ptlWriteSave('auto', 'Autosave');
+  if (!ok) {                                                       // no campaign to save is not a failure
+    try { ok = !sessionStorage.getItem('armies') && !sessionStorage.getItem('playerSide'); } catch (e) {}
+  }
+  if (ok && window.silenceAutosaveWarning) window.silenceAutosaveWarning(false);
+  window.ptlAutoSaveWarning = ok ? '' :
+    '\u26A0 The latest autosave failed: your browser\u2019s storage may be full or blocked. ' +
+    'Keep this tab open, or your progress since the last save will be lost. Try the Save button on the map, or free up browser storage.';
 }
 // Restore a slot into sessionStorage and open the map (skips intro/new-game seed).
 function ptlLoadSaveAndGo(id) {
@@ -15688,7 +15723,11 @@ function ptlExportSave(id) {
       if(m) add('Load',null,function(){ doLoad(s.id,m); });
       if(m) add('Export',null,function(){ ptlExportSave(s.id); });
       add('Import',null,function(){ _spImportTarget=s.id; var f=document.getElementById('sp-import-file'); if(f){ f.value=''; f.click(); } });
-      div.appendChild(t); div.appendChild(meta); div.appendChild(row); host.appendChild(div);
+      div.appendChild(t); div.appendChild(meta);
+      if(s.auto && window.ptlAutoSaveWarning){
+        var w=document.createElement('div'); w.className='autosave-warning'; w.style.marginTop='8px'; w.textContent=window.ptlAutoSaveWarning; div.appendChild(w);
+      }
+      div.appendChild(row); host.appendChild(div);
     });
   }
   window.openSavePanel=function(){ render(); var p=document.getElementById('save-panel'); if(p) p.style.display='flex'; };

@@ -358,6 +358,24 @@ function FALLBACK(id, title, ai, player, checks, extra) {
 }
 var FELL = 'window.__m.fallFrom ? "falls back to " + window.__m.moveDestName : "stays"';
 
+/* AUDIT 3.17. One new year with the browser refusing save-slot writes, then one with it allowing them. */
+function AUTOSAVE(id, title, refuse, local, checks) {
+  return { id: id, title: title, covers: ['AUDIT §3.17'],
+    session: { playerSide: 'greece', difficulty: 'normal', mapYear: 490, treasury: 5000, orbitAngle: 100, armies: [GREEKS('Athens', 3, { uid: 1 })] },
+    local: Object.assign({ seenMapBriefing: true, showCoachMarks: false }, local), url: 'ancient-map.html', waitFor: 'typeof window.onYearAdvance === "function"',
+    setup: 'window.__no = ' + refuse + '; var real = Storage.prototype.setItem; Storage.prototype.setItem = function(k, v){' +
+      '  if (window.__no && /^ptl\\.save\\./.test(k)) throw new DOMException("full", "QuotaExceededError"); return real.call(this, k, v); };' +
+      'window.__year = function(){ window.onYearAdvance(); window.showNewYearReport(); var e = document.getElementById("ny-autosave-warning");' +
+      '  return e && e.getClientRects().length && /autosave failed/.test(e.textContent) ? "warned" : "silent"; };' +
+      'window.__slot = function(){ window.openSavePanel(); var s = document.querySelector("#sp-slots .sp-slot").textContent; window.closeSavePanel(); return /autosave failed/.test(s) ? "warned" : "silent"; };' +
+      'window.__first = window.__year(); window.__panel = window.__slot(); window.__saved = !!localStorage.getItem("ptl.save.auto");' +
+      'var b = document.getElementById("ny-autosave-silence"); if (window.__no && b) { window.__year(); b.click(); window.__gone = !document.getElementById("ny-autosave-warning").getClientRects().length;' +
+      '  window.__quiet = window.__year(); window.__panelQ = window.__slot(); window.__key = sessionStorage.getItem("ptl.autosaveSilenced"); window.__snap = Object.keys(ptlCampaignSnapshot()).some(function(k){ return /ilenced/.test(k); }); }' +
+      'window.__no = false; window.__second = window.__year(); window.__panel2 = window.__slot(); window.__saved2 = !!localStorage.getItem("ptl.save.auto");' +
+      'window.__no = true; window.__third = window.__year();',
+    checks: checks };
+}
+
 function DEFENDER_RETURN(id, title, result, extra, checks) {
   extra.armies = [{ cityName: 'Thebes', lat: THEBES.lat, lon: THEBES.lon, troops: { saparabara: 9 }, xp: { saparabara: XP(9, 300, 300) }, uid: 1 }];
   extra.attackingCity = 'Thebes'; extra.attackingArmyIdx = 0; extra.lastBattleResult = result;
@@ -1756,7 +1774,27 @@ var SCENARIOS = [
     [ { name: 'cavalry is sent to guard him',                expr: 'window.__was.guard > 0', expect: true },
       { name: 'the guards attack the riders',                expr: 'window.__was.fight > 0', expect: true },
       { name: 'infantry still blocks',                       expr: 'window.__was.block > 0', expect: true },
-      { name: 'guards and blockers stand down afterwards',   expr: '!_aiState.blockGroup && !window.__cav.some(function(s){ return s._genGuard || s._orderOverride === "hold"; })', expect: true } ])
+      { name: 'guards and blockers stand down afterwards',   expr: '!_aiState.blockGroup && !window.__cav.some(function(s){ return s._genGuard || s._orderOverride === "hold"; })', expect: true } ]),
+  AUTOSAVE('s3-17-autosave-warning', 'A refused autosave warns on the New Year screen and in the save panel, until one works', true, {},
+    [ { name: 'nothing was saved',                           expr: 'window.__saved', expect: false },
+      { name: 'the New Year screen warns',                   expr: 'window.__first', expect: 'warned' },
+      { name: 'the save panel warns',                        expr: 'window.__panel', expect: 'warned' },
+      { name: 'Silence hides the notice at once',            expr: 'window.__gone', expect: true },
+      { name: 'it stays hidden the next year',               expr: 'window.__quiet', expect: 'silent' },
+      { name: 'it is remembered across page loads',          expr: 'window.__key', expect: '1' },
+      { name: 'but not in saved games',                      expr: 'window.__snap', expect: false },
+      { name: 'the save panel still warns',                  expr: 'window.__panelQ', expect: 'warned' },
+      { name: 'after a working autosave, a new failure warns', expr: 'window.__third', expect: 'warned' },
+      { name: 'the next autosave works',                     expr: 'window.__saved2', expect: true },
+      { name: 'the New Year warning is gone',                expr: 'window.__second', expect: 'silent' },
+      { name: 'the save panel warning is gone',              expr: 'window.__panel2', expect: 'silent' } ]),
+  AUTOSAVE('s3-17-autosave-quiet', 'A working autosave shows no warning', false, {},
+    [ { name: 'it saved',                                    expr: 'window.__saved', expect: true },
+      { name: 'no New Year warning',                         expr: 'window.__first', expect: 'silent' },
+      { name: 'no save panel warning',                       expr: 'window.__panel', expect: 'silent' } ]),
+  AUTOSAVE('s3-17-tutorial-quiet', 'The tutorial, which never autosaves, shows no warning', true, { tutorialActive: true, tutorialStep: 'set-tax' },
+    [ { name: 'nothing was saved',                           expr: 'window.__saved', expect: false },
+      { name: 'no New Year warning',                         expr: 'window.__first', expect: 'silent' } ])
 ];
 
 

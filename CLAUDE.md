@@ -492,7 +492,8 @@ exception to the localStorage rule — they live in **sessionStorage** despite t
 prefix, because they are per-game camera state. The map writes them via
 `_ptlStorePreBattle()` at every battle launch and consumes them on return so the
 camera lands back where it was. The save snapshot skips them by the same
-`indexOf('ptl.') === 0` prefix test.
+`indexOf('ptl.') === 0` prefix test. `ptl.autosaveSilenced` (the silenced
+New Year autosave notice) is in sessionStorage for the same reason.
 
 ### Battle handoff protocol
 

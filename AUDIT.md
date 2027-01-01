@@ -1679,8 +1679,14 @@ migrate`) or drop it. Leaving it stamped-but-unread is the worst of the three,
 because it reads like a guarantee.
 
 ### 3.17 A failed autosave is silent
-**CONFIRMED 2026-12-26.** `ancient-map.html`
-Anchor: `ptlWriteSave('auto', 'Autosave');` (**1 match**)
+**FIXED 2027-01-01** (confirmed 2026-12-26). `ancient-map.html`
+Anchor: `ptlAutoSaveWarning`
+
+**Now:** `ptlAutoSave` checks the result and sets `window.ptlAutoSaveWarning`, which the New Year report
+and the save panel's autosave row both show until an autosave works again. Having no campaign to save
+is not a failure, and the tutorial never autosaves, so neither warns. A button silences the New Year
+notice until an autosave works again (`ptl.autosaveSilenced`, sessionStorage); the save panel keeps it. Guarded by the three `s3-17-*`
+scenarios. The original finding:
 
 `ptlWriteSave` returns `false` on any failure — including a `localStorage`
 quota rejection, which its outer `try/catch` swallows. The manual path checks it:
@@ -1694,9 +1700,6 @@ stops working and says nothing, while the player has every reason to believe the
 game is still protecting their progress. Three slots each holding a whole
 campaign snapshot makes the quota reachable on a long game, and the save panel's
 mobile note warns about *deletion*, not exhaustion.
-
-*Fix shape:* one line — surface the same message, or set a flag the save panel
-shows on its autosave row.
 
 ### 3.18 Shout pushes move units with no blocking check at all
 **CONFIRMED 2026-12-26 (axis 3). New.** `line-battle.html`
