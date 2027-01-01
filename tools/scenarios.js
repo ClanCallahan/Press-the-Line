@@ -1797,7 +1797,8 @@ var SCENARIOS = [
       { name: 'no New Year warning',                         expr: 'window.__first', expect: 'silent' } ]),
 
   /* 5.2: redraws are delivered by hand at a chosen rate, so this does not depend on the
-     real display. It waits until it holds the clock itself: a slow machine draws its first frame late. Two seconds of any display must move the year and both armies the same. */
+     real display. It waits until it holds the clock itself and the map's opening zoom, which pauses
+     the clock, is over: on a slow machine both come late. Two seconds of any display must move the year and both armies the same. */
   {
     id: 's5-2-map-clock-real-time', title: 'The campaign runs at one speed on every display', covers: ['AUDIT §5.2'],
     session: { playerSide: 'greece', difficulty: 'normal', mapYear: 490, treasury: 100000, taxRate: 8, orbitAngle: 30,
@@ -1807,9 +1808,9 @@ var SCENARIOS = [
     url: 'ancient-map.html',
     waitFor: '(function(){ if (typeof window.tickArmies !== "function" || typeof window.toggleTime !== "function") return false;' +
       ' if (!window.__q) { window.__q = []; window.__qt = Date.now(); window.requestAnimationFrame = function(f){ return window.__q.push(f); }; }' +
-      ' return Date.now() - window.__qt > 400 && window.__q.some(function(f){ return f.name === "tick"; }); })()',
+      ' return Date.now() - window.__qt > 400 && !window._zoomFreeze && window.__q.some(function(f){ return f.name === "tick"; }); })()',
     setup:
-      'var now = performance.now() + 1000; var frame = function(ms){ now += ms; var q = window.__q; window.__q = []; q.forEach(function(f){ f(now); }); };' +
+      'window._zoomFreeze = false; var now = performance.now() + 1000; var frame = function(ms){ now += ms; var q = window.__q; window.__q = []; q.forEach(function(f){ f(now); }); };' +
       'var see = function(){ return [parseFloat(sessionStorage.getItem("orbitAngle")), JSON.parse(sessionStorage.getItem("armies"))[0].lon, JSON.parse(sessionStorage.getItem("enemyArmies"))[0].lon]; };' +
       'frame(16); window.toggleTime(); frame(16); window.__r = {};' +
       'var arrows = 0, mk = L.marker; L.marker = function(p, o){ if (o && o.icon && o.icon.options.className === "ptl-route-arrow") arrows++; return mk.apply(this, arguments); };' +
