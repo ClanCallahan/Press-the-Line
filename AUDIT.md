@@ -1684,7 +1684,8 @@ Anchor: `ptlAutoSaveWarning`
 
 **Now:** `ptlAutoSave` checks the result and sets `window.ptlAutoSaveWarning`, which the New Year report
 and the save panel's autosave row both show until an autosave works again. Having no campaign to save
-is not a failure, and the tutorial never autosaves, so neither warns. Guarded by the three `s3-17-*`
+is not a failure, and the tutorial never autosaves, so neither warns. A button silences the New Year
+notice until an autosave works again (`ptl.autosaveSilenced`, sessionStorage); the save panel keeps it. Guarded by the three `s3-17-*`
 scenarios. The original finding:
 
 `ptlWriteSave` returns `false` on any failure — including a `localStorage`

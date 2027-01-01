@@ -14480,7 +14480,10 @@ input[type="range"]:focus-visible::-webkit-slider-thumb { box-shadow:0 0 0 2px r
   <div id="newyear-form">
     <h2>✶ A New Year Dawns</h2>
     <span id="ny-year"></span>
-    <div id="ny-autosave-warning" class="autosave-warning" style="display:none;margin-bottom:12px;"></div>
+    <div id="ny-autosave-warning" class="autosave-warning" style="display:none;margin-bottom:12px;">
+      <div id="ny-autosave-text"></div>
+      <button id="ny-autosave-silence" type="button" class="sp-btn" style="margin-top:8px;" onclick="window.silenceAutosaveWarning()">Silence This Notice</button>
+    </div>
 
     <div class="ny-section-title">Technologies Unlocked This Year</div>
     <div id="ny-techs"></div>
@@ -14630,6 +14633,19 @@ input[type="range"]:focus-visible::-webkit-slider-thumb { box-shadow:0 0 0 2px r
       .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
   }
 
+  // The player can silence the New Year autosave notice. It stays silent, battles included,
+  // until an autosave works again (ptlAutoSave drops the key), so a new failure still warns.
+  // The save panel keeps showing it. The ptl. prefix keeps the key out of saved games.
+  var _autosaveSilenced = false;   // in case sessionStorage is blocked too
+  function autosaveSilenced() {
+    try { return _autosaveSilenced || sessionStorage.getItem('ptl.autosaveSilenced') === '1'; } catch (e) { return _autosaveSilenced; }
+  }
+  window.silenceAutosaveWarning = function(on) {
+    _autosaveSilenced = on !== false;
+    try { if (_autosaveSilenced) sessionStorage.setItem('ptl.autosaveSilenced', '1'); else sessionStorage.removeItem('ptl.autosaveSilenced'); } catch (e) {}
+    if (_autosaveSilenced) document.getElementById('ny-autosave-warning').style.display = 'none';
+  };
+
   window.showNewYearReport = function() {
     if (window.ptlAutoSave) ptlAutoSave();   // autosave at each new-year boundary (after the tutorial)
     var r = window.lastYearReport;
@@ -14644,8 +14660,8 @@ input[type="range"]:focus-visible::-webkit-slider-thumb { box-shadow:0 0 0 2px r
     // ptlAutoSave ran just above. If the browser refused it, say so here, while time is stopped.
     var asw = document.getElementById('ny-autosave-warning');
     if (asw) {
-      asw.textContent = window.ptlAutoSaveWarning || '';
-      asw.style.display = window.ptlAutoSaveWarning ? 'block' : 'none';
+      document.getElementById('ny-autosave-text').textContent = window.ptlAutoSaveWarning || '';
+      asw.style.display = (window.ptlAutoSaveWarning && !autosaveSilenced()) ? 'block' : 'none';
     }
 
     var yearEl = document.getElementById('ny-year');
@@ -15648,6 +15664,7 @@ function ptlAutoSave() {
   if (!ok) {                                                       // no campaign to save is not a failure
     try { ok = !sessionStorage.getItem('armies') && !sessionStorage.getItem('playerSide'); } catch (e) {}
   }
+  if (ok && window.silenceAutosaveWarning) window.silenceAutosaveWarning(false);
   window.ptlAutoSaveWarning = ok ? '' :
     '\u26A0 The latest autosave failed: your browser\u2019s storage may be full or blocked. ' +
     'Keep this tab open, or your progress since the last save will be lost. Try the Save button on the map, or free up browser storage.';
