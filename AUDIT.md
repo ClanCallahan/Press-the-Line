@@ -2310,8 +2310,15 @@ out of Corinth: the army should retreat to Corinth and does not move. Same on th
 fixed. An ordinary order back to that city failed the same way.
 
 ### 3.28 An army given new orders mid-road jumps to the nearest road point
-**CONFIRMED 2027-01-02 by running it. New, open.** `ancient-map.html`
-Anchor: `var waypoints = keysToWaypoints(pathKeys);` in `startArmyMoveToCity`
+**FIXED 2027-01-02.** `ancient-map.html`
+
+Moves, retreats and attack marches now set their route with `setRouteFromHere(a, pathKeys)`. An army already on
+that road carries on along it from where it stands; otherwise it walks to the first road point. Guarded by the
+three `s3-28-*` scenarios; the previous version jumps 0.13 to 0.19 map degrees in all of them. Not played by hand.
+Merge marches (`routeMergeMarch`) never jumped, but can still walk back to the nearest road point first.
+
+The original entry follows.
+
 
 Routes start at the nearest road point, not at the army. With two or more points, the first step of the march
 puts the army at that first point. Measured: an army 0.2 degrees of longitude out of Corinth, ordered to Athens,
@@ -2864,6 +2871,7 @@ running it:
   panel and the AI's treasury and army size over several year ticks. The owner
   has confirmed the AI gets the player's full arrears-and-desertion model, and
   that **temple building stays where it is in the chain** (§2.12).
+- **DONE 2027-01-02 — Mid-road jumps** — §3.28.
 - **DONE 2027-01-02 — Stuck retreats** — §3.27. Found §3.28 on the way.
 - **DONE 2027-01-02 — Road contact with stopped armies** — §3.12. Found §3.27 on the way.
 - **DONE 2027-01-01 — Marker size on load and shout push** — §2.15, §3.18.

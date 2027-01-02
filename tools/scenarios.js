@@ -452,6 +452,19 @@ function AI_GUARDS(id, title, script, checks) {
     checks: checks
   };
 }
+/* One army standing part way along a road gets an order. Records its largest step and where it ends up. */
+function MID_ROAD(id, title, at, city, attack, want) {
+  var checks = [
+    { name: 'it sets off',                       expr: 'window.__went', expect: true },
+    { name: 'and never moves further than a step at a time', expr: 'window.__max < 0.05 ? "walks" : "jumps " + window.__max.toFixed(2)', expect: 'walks' }];
+  if (want.goes === 'forward') checks.push({ name: 'without turning back first', expr: 'window.__back', expect: false });
+  if (want.end) checks.push({ name: 'and arrives', expr: 'var e = __l()[0]; e.lat + "," + e.lon + " " + !!e.moving', expect: want.end + ' false' });
+  return Object.assign(MERGE(id, title, [['Corinth', 3, at]],
+    '__move(0, ' + JSON.stringify(city) + ', ' + attack + '); var p = __l()[0]; window.__went = !!p.moving; window.__max = 0; window.__back = false;' +
+    ' for (var k = 0; k < 20000 && p.moving; k++) { __tick(); var q = __l()[0]; window.__max = Math.max(window.__max, Math.hypot(q.lat - p.lat, q.lon - p.lon)); if (q.lon < p.lon - 1e-9) window.__back = true; p = q; }',
+    checks), { covers: ['AUDIT §3.28'] });
+}
+
 /* One player army and one enemy army on the map, run for up to 500 steps of the clock or until time stops. */
 function ROAD_CONTACT(id, title, side, player, enemy, checks) {
   var army = function (o) { return Object.assign({ cityName: 'Susa', lat: 20, lon: 20, uid: 1, xp: {} }, o); };
@@ -472,6 +485,12 @@ function ROAD_CONTACT(id, title, side, player, enemy, checks) {
 }
 
 var SCENARIOS = [
+  MID_ROAD('s3-28-on-the-road-ahead', 'An army ordered onward mid-road carries on from where it stands', { lat: 37.955, lon: 23.13 }, 'Athens', false,
+    { goes: 'forward', end: '38,23.73' }),
+  MID_ROAD('s3-28-other-way', 'An army ordered elsewhere mid-road walks back to the road, without a jump', { lat: 37.955, lon: 23.13 }, 'Miletus', false,
+    { goes: 'any', end: null }),
+  MID_ROAD('s3-28-attack', 'An attack ordered mid-road starts from where the army stands', { lat: 38.08, lon: 27.35 }, 'Sardis', true,
+    { goes: 'any', end: null }),
   Object.assign(MERGE('s3-27-back-to-the-city-it-left', 'An army a short way out marches back when sent to the city it just left',
     [['Corinth', 3, { lat: 37.955, lon: 23.13 }]],
     '__move(0, "Corinth"); __tick(); var s = __l()[0]; window.__off = !!s.moving && Math.hypot(s.lat - 37.955, s.lon - 23.13) < 0.05;' +
