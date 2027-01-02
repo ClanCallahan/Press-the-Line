@@ -4528,6 +4528,24 @@ function findUncrowdedTarget(s, currentTarget, occRadius, searchRadius) {
   return best; // null = halt (no better option)
 }
 
+// Sort order along a line, whichever way the line is turned (AUDIT.md 3.13). The axis is at
+// right angles to the units' average facing: a drawn line's facing, or for units outside a
+// line the direction to their nearest enemy. Team B's facing is reversed so that both sides
+// rank in the same direction. A line facing straight left or right ranks top to bottom.
+function _alongLine(units) {
+  let x = 0, y = 0;
+  for (const u of units) {
+    const n = u._cachedNearest;
+    const a = u.lineChain?._lockedFacingAngle ??
+      (n?.alive && n.container ? Math.atan2(n.container.y - u.container.y, n.container.x - u.container.x)
+                               : (u.team === 'A' ? 0 : Math.PI));
+    const k = u.team === 'A' ? 1 : -1;
+    x += k * Math.cos(a); y += k * Math.sin(a);
+  }
+  if (Math.hypot(x, y) < 1e-6) { x = 1; y = 0; }
+  return (a, b) => (b.container.x - a.container.x) * y + (a.container.y - b.container.y) * x;
+}
+
 function assignMeleeTargets() {
   const allMelee = soldiers.filter(u => u.alive && u.container?.active && u.kind === 'melee');
   const teamA_m  = allMelee.filter(u => u.team === 'A');
@@ -4588,10 +4606,11 @@ function assignMeleeTargets() {
       if (best) assignments.push({fc, ec: best});
     }
 
-    // Within each assignment, rank-pair by ascending Y
+    // Within each assignment, rank-pair along the friendly line
     for (const {fc, ec} of assignments) {
-      const sf = fc.slice().sort((a,b) => a.container.y - b.container.y);
-      const se = ec.slice().sort((a,b) => a.container.y - b.container.y);
+      const along = _alongLine(fc);
+      const sf = fc.slice().sort(along);
+      const se = ec.slice().sort(along);
       // Update chain cached arrays (used for fwd axis and overhang detection)
       const chainRef = fc[0]?.lineChain;
       if (chainRef) {
@@ -4694,11 +4713,12 @@ function assignMeleeTargets() {
 
     for (const chain of synthChains) {
       const cc = chainCentroid(chain);
-      const sf = chain.slice().sort((a,b) => a.container.y - b.container.y);
+      const along = _alongLine(chain);
+      const sf = chain.slice().sort(along);
 
       if (unmatchedMelee.length) {
         // Target unmatched enemy melee — assign nearest unmatched chain
-        const eSorted = unmatchedMelee.slice().sort((a,b) => a.container.y - b.container.y);
+        const eSorted = unmatchedMelee.slice().sort(along);
         for (let i = 0; i < sf.length; i++) {
           const t = eSorted[Math.min(i, eSorted.length-1)];
           sf[i]._meleePairTarget = t;
@@ -4740,9 +4760,9 @@ function computeChainPairings(chain, allEnemies) {
   chain._latX = -Math.sin(fa); chain._latY = Math.cos(fa);
 
   // _sf / _se set by assignMeleeTargets; only set here as fallback
-  if (!chain._sf) chain._sf = alive.slice().sort((a,b) => a.container.y - b.container.y);
+  if (!chain._sf) chain._sf = alive.slice().sort(_alongLine(alive));
   const enemyMelee = allEnemies.filter(u => u.alive && u.container?.active && u.kind === 'melee');
-  if (!chain._se) chain._se = enemyMelee.slice().sort((a,b) => a.container.y - b.container.y);
+  if (!chain._se) chain._se = enemyMelee.slice().sort(_alongLine(alive));
 }
 
 // ─── Spear mechanic (hoplite, alexandrian) ─────────────────────────────────
