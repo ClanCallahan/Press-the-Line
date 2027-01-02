@@ -452,7 +452,48 @@ function AI_GUARDS(id, title, script, checks) {
     checks: checks
   };
 }
+/* One player army and one enemy army on the map, run for up to 500 steps of the clock or until time stops. */
+function ROAD_CONTACT(id, title, side, player, enemy, checks) {
+  var army = function (o) { return Object.assign({ cityName: 'Susa', lat: 20, lon: 20, uid: 1, xp: {} }, o); };
+  return { id: id, title: title, covers: ['AUDIT §3.12'],
+    session: { playerSide: side, difficulty: 'normal', mapYear: 490, treasury: 100000, taxRate: 8, orbitAngle: 30,
+      armies: [army(Object.assign({ troops: side === 'greece' ? { hoplite: 3 } : { saparabara: 3 }, moving: !!player.movePath, moveWpIdx: 0, moveSegProg: 0 }, player))],
+      enemyArmies: [army(Object.assign({ uid: 2, faction: side === 'greece' ? 'P' : 'G', role: 'garrison', troops: side === 'greece' ? { saparabara: 3 } : { hoplite: 3 }, movePath: null, moveAction: null, moveSegIdx: 0, moveFrac: 0 }, enemy))] },
+    local: { seenMapBriefing: true, showCoachMarks: false },
+    url: 'ancient-map.html',
+    waitFor: '(function(){ if (typeof window.tickArmies !== "function" || typeof window.toggleTime !== "function") return false;' +
+      ' if (!window.__q) { window.__q = []; window.__qt = Date.now(); window.requestAnimationFrame = function(f){ return window.__q.push(f); }; }' +
+      ' return Date.now() - window.__qt > 400 && !window._zoomFreeze && window.__q.some(function(f){ return f.name === "tick"; }); })()',
+    setup: 'window._zoomFreeze = false; var now = performance.now() + 1000; var frame = function(ms){ now += ms; var q = window.__q; window.__q = []; q.forEach(function(f){ f(now); }); };' +
+      'frame(16); window.toggleTime(); window.__n = 0; while (window.isTimeRunning() && window.__n++ < 500) frame(16.7);' +
+      'window.__up = function(id){ return getComputedStyle(document.getElementById(id)).display !== "none"; };' +
+      'window.__lon = JSON.parse(sessionStorage.getItem("armies"))[0].lon;',
+    checks: checks };
+}
+
 var SCENARIOS = [
+  ROAD_CONTACT('s3-12-march-into-parked-army', 'Marching into an enemy army that has stopped starts a road battle', 'greece',
+    { movePath: [[20, 20], [20, 60]] }, { lon: 22 }, [
+      { name: 'the road battle panel opens',   expr: 'window.__up("road-panel")', expect: true },
+      { name: 'and time stops',                expr: 'window.isTimeRunning()', expect: false },
+      { name: 'where the armies meet, not past it', expr: 'window.__lon > 21.8 && window.__lon < 22', expect: true }
+    ]),
+  ROAD_CONTACT('s3-12-march-away', 'An army can march away from a stopped enemy beside it', 'greece',
+    { lon: 22.05, movePath: [[20, 22.05], [20, 60]] }, { lon: 22 }, [
+      { name: 'no road battle',                expr: 'window.__up("road-panel")', expect: false },
+      { name: 'and it gets away',              expr: 'window.__lon > 23', expect: true }
+    ]),
+  ROAD_CONTACT('s3-12-both-stopped', 'Two stopped armies side by side do not fight', 'greece',
+    { lon: 22.05 }, { lon: 22 }, [
+      { name: 'no road battle',                expr: 'window.__up("road-panel")', expect: false }
+    ]),
+  ROAD_CONTACT('s3-12-city-attack-stays-a-siege', 'Attacking a city with an enemy army in it opens the city attack, not a road battle', 'persia',
+    { lat: THEBES.lat + 0.6, lon: THEBES.lon, movePath: [[THEBES.lat + 0.6, THEBES.lon], [THEBES.lat, THEBES.lon]],
+      moveDestCityName: 'Thebes', moveDestLat: THEBES.lat, moveDestLon: THEBES.lon, moveAttackMapType: 'grand' },
+    { cityName: 'Thebes', lat: THEBES.lat, lon: THEBES.lon }, [
+      { name: 'the city attack panel opens',   expr: 'window.__up("cityatk-panel")', expect: true },
+      { name: 'no road battle',                expr: 'window.__up("road-panel")', expect: false }
+    ]),
 
   /* ── Smoke: do the two big pages boot at all? ───────────────────────────
      A page that throws during init fails every later scenario for a reason
