@@ -823,9 +823,15 @@ exhaustively from a table that nothing mutates.
 
 ### 2.15 An erased city shows its full pre-erasure population
 **FIXED 2026-12-27.** Both sites call `getEffectiveCityPop`. Guarded by
-`s2-15-razed-city-population`. Still open: on a page load `city()` picks the marker size
-from the full base population, and only the next refresh uses the current one, for
-enslaved cities as well. Original entry:
+`s2-15-razed-city-population`.
+
+**The size on page load: FIXED 2027-01-01.** `city()` picked the size tier from the full base
+population, and only the next refresh used the current one. This was not just visual: the tier
+also sets the battlefield and the garrison, so on a fresh load a razed city could stage a far
+bigger battle (an enslaved Gordion loaded as `massive`, and became `medium` at the next
+refresh). Any city whose population had crossed a tier was affected, not only razed ones. It now
+uses `getEffectiveCityPop`. A fresh campaign is unchanged: all 121 markers and tiers are
+identical. Guarded by `s2-15-marker-size-on-load`. Original entry:
 
 **CONFIRMED 2026-12-25.** `ancient-map.html`
 Anchors: `var dispPop = slaved ? Math.round(pop * 0.1) : (pop + (popBonuses[name] || 0));`
@@ -1728,6 +1734,11 @@ campaign snapshot makes the quota reachable on a long game, and the save panel's
 mobile note warns about *deletion*, not exhaustion.
 
 ### 3.18 Shout pushes move units with no blocking check at all
+**FIXED 2027-01-01.** The push goes through the same three `isBlocked` branches as `moveUnit`, so
+blocked ground stops it or it slides along the edge. It still skips the separation pass, so a push
+can overlap a neighbour until normal movement parts them. Guarded by
+`s3-18-shout-push-stays-in-bounds`. Original entry:
+
 **CONFIRMED 2026-12-26 (axis 3). New.** `line-battle.html`
 Anchor: `function _applyShoutPushes(dt)`; contrast
 `if      (!isBlocked(newX,newY)) { s.container.x=newX;` in `moveUnit`.
@@ -2791,6 +2802,7 @@ running it:
   panel and the AI's treasury and army size over several year ticks. The owner
   has confirmed the AI gets the player's full arrears-and-desertion model, and
   that **temple building stays where it is in the chain** (§2.12).
+- **DONE 2027-01-01 — Marker size on load and shout push** — §2.15, §3.18.
 - **DONE 2027-01-01 — Melee pairing** — §3.13, except its Pass 2 overflow clause.
 - **DONE 2026-12-27 — Escaping batch, plus §2.15** — §3.5 (the battle layer has no escaping helper) and §3.10.
 - **DONE 2026-12-27 — AI falls back when outmatched** — §2.17, by a new rule.

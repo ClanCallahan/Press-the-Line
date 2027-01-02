@@ -1885,6 +1885,57 @@ var SCENARIOS = [
       { name: 'marching at an enemy straight below, they keep their targets', expr: 'window.__sw', expect: 0 },
       { name: 'and the lines met',                           expr: 'window.__met', expect: 1 }
     ]
+  },
+  {
+    id: 's2-15-marker-size-on-load', title: 'City markers load at the size of the current population', covers: ['AUDIT §2.15'],
+    session: { playerSide: 'greece', difficulty: 'normal', mapYear: 490, treasury: 100000, taxRate: 8, orbitAngle: 90,
+      capturedCities: ['Sardis', 'Gordion'], slavedCities: ['Gordion'], erasedCities: { Sardis: { newName: 'Nea Hellas', history: 'Rebuilt' } },
+      cityPopReductions: { Tyre: 1e6 }, aiState: NO_RECRUIT, enemyArmies: [] },
+    local: { seenMapBriefing: true, showCoachMarks: false },
+    url: 'ancient-map.html', waitFor: 'typeof window.onYearAdvance === "function" && document.querySelectorAll(".leaflet-marker-icon").length > 80',
+    /* Note each marker's halo size, and the battlefield its popup would open. */
+    setup: 'window.__read = function(){ var out = {}; [].forEach.call(document.querySelectorAll(".leaflet-marker-icon"), function(e){' +
+      '  e.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));' +
+      '  var ps = document.querySelectorAll(".leaflet-popup"), p = ps[ps.length - 1], b = p && p.querySelector(".view-bf-btn");' +
+      '  var c = e.querySelector("circle[stroke-width=\\"1.2\\"]");' +
+      '  if (b && c) out[p.querySelector(".pname").textContent] = { tier: b.getAttribute("onclick").split("\'")[3], r: +c.getAttribute("r") }; }); return out; };' +
+      'window.__m0 = window.__read(); Math.random = function(){ return 0.9; }; window.onYearAdvance();' +
+      'if (window.isTimeRunning && window.isTimeRunning()) window.toggleTime(); window.__m1 = window.__read();',
+    checks: [
+      { name: 'the enslaved city loads as a medium battlefield', expr: 'window.__m0["Gordion"].tier', expect: 'medium' },
+      { name: 'the razed city loads as a small one',       expr: 'window.__m0["Nea Hellas"].tier', expect: 'small' },
+      { name: 'their markers do not change size at the next refresh', expr: '["Gordion", "Nea Hellas"].every(function(n){ return window.__m0[n].r === window.__m1[n].r; })', expect: true },
+      { name: 'the razed marker is the smaller of the two',  expr: 'window.__m0["Nea Hellas"].r < window.__m0["Gordion"].r', expect: true },
+      { name: 'an emptied city loads small too',           expr: 'window.__m0["Tyre"].tier', expect: 'small' },
+      { name: 'an untouched city is unchanged',            expr: 'window.__m0["Damascus"].tier', expect: 'grand' }
+    ]
+  },
+  {
+    id: 's3-18-shout-push-stays-in-bounds', title: 'A shout cannot push troops into the city or off the field', covers: ['AUDIT §3.18'],
+    session: { playerSide: 'greece', armyTroops: { hoplite: 6 } },
+    local: { seenBattleBriefing: true, showCoachMarks: false },
+    url: 'line-battle.html?from=map&mapType=small&city=Sardis', waitFor: LAUNCH_AND_DEPLOY,
+    setup:
+      'var s = soldiers.filter(function(u){ return u.team === "B" && u.kind === "melee"; })[0]; window.__p = {};' +
+      'var shove = function(k, x, y, gx, gy){ s.container.x = x; s.container.y = y; window.__clear = !isBlocked(x, y); _applyShoutEffect(SHOUTS.pressLine, "pressLine", s, gx, gy);' +
+      '  for (var i = 0; i < 20; i++) _applyShoutPushes(0.0167);' +
+      '  window.__p[k] = { from: window.__clear, blocked: isBlocked(s.container.x, s.container.y), dx: Math.round(s.container.x - x), dy: Math.round(s.container.y - y), left: s._pushRemaining }; };' +
+      'var ox = W / 2, oy = H / 2; for (var r = 0; r < 2000 && (isBlocked(ox, oy) || isBlocked(ox + 25, oy)); r += 20) oy = H / 2 + r;' +
+      'shove("open", ox, oy, ox - 200, oy);' +
+      'var wx = _cityOnRight ? W - CITY_STRIP_DEPTH - 5 : CITY_STRIP_DEPTH + 5, side = _cityOnRight ? -200 : 200; shove("wall", wx, H / 2, wx + side, H / 2);' +
+      'var spot = null; for (var gy = 30; gy < H - 30 && !spot; gy += 30) for (var gx = 400; gx < W - 800 && !spot; gx += 10)' +
+      '  if (!isBlocked(gx, gy) && (geoBlockedAt(gx + 20, gy) || geoImpassableWaterAt(gx + 20, gy)) && isBlocked(gx + 25, gy)) spot = [gx, gy];' +
+      'window.__spot = !!spot; if (spot) shove("terrain", spot[0], spot[1], spot[0] - 200, spot[1]);' +
+      '_geo = null; var ex = W / 2; shove("edge", ex, 20, ex, 220); shove("slide", ex, 20, ex - 200, 220);',
+    checks: [
+      { name: 'every push started on open ground', expr: '["open","wall","terrain","edge","slide"].every(function(k){ return window.__p[k].from; })', expect: true },
+      { name: 'in the open it still shoves 25',    expr: 'window.__p.open.dx + "," + window.__p.open.dy', expect: '25,0' },
+      { name: 'not into the city',                 expr: 'window.__p.wall.blocked', expect: false },
+      { name: 'not into mountains or water',          expr: 'window.__spot && window.__p.terrain.blocked', expect: false },
+      { name: 'not off the field',                 expr: 'window.__p.edge.blocked', expect: false },
+      { name: 'it slides along the edge',          expr: 'window.__p.slide.blocked + "," + window.__p.slide.dx', expect: 'false,18' },
+      { name: 'and the push is used up',           expr: '["open","wall","terrain","edge","slide"].every(function(k){ return window.__p[k].left <= 0; })', expect: true }
+    ]
   }
 ];
 

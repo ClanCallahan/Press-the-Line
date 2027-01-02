@@ -4444,9 +4444,11 @@ function troopIconSVG(sub, px) {
     // Normalize mapType from population so the marker tier always matches the
     // population thresholds defined in popToMapType. Capital tiers (greek =
     // Athens, persian = Persepolis) are identity-tagged and preserved as-is.
-    // This means the 5th-arg mapType in city() callsites is effectively a hint
-    // that gets overridden; the source of truth is `pop`.
-    if (!isCapitalTier(mapType)) mapType = popToMapType(pop);
+    // This means the mapType in city() callsites is effectively a hint that gets
+    // overridden; the source of truth is the CURRENT population, exactly as in
+    // refreshCityMarker. The base `pop` drew razed cities at full size on load,
+    // and staged their battles with a full garrison, until the next refresh.
+    if (!isCapitalTier(mapType)) mapType = popToMapType(getEffectiveCityPop(name));
 
     var key=lat+','+lon;
     var isNeutral=(factionLookup[key]==='N');
