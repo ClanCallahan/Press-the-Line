@@ -2933,6 +2933,9 @@ function troopIconSVG(sub, px) {
     var pathKeys = findArmyPathKeys(fromKey, toKey);
     if (!pathKeys) return false;
     var waypoints = keysToWaypoints(pathKeys);
+    // The nearest road point is the destination itself (a beaten army falling back to the
+    // city it just left): walk there from here. A one-point route would never set off.
+    if (waypoints.length < 2 && Math.hypot(waypoints[0][0] - a.lat, waypoints[0][1] - a.lon) > 0.005) waypoints.unshift([a.lat, a.lon]);
     a.moving = true;
     a.movePath = waypoints;
     a.moveCityKeys = pathKeys.slice(); // node-key list (cities + junctions) for revolt-blocking
