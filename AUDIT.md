@@ -1565,7 +1565,7 @@ the player side.
 ---
 
 ### 3.13 Melee pairing ranks by world Y while the correct lateral axis is maintained and never used
-**FIXED 2027-01-01 (pairing order); the Pass 2 overflow clause below is still open.** `line-battle.html`
+**FIXED 2027-01-01 (pairing order); the Pass 2 overflow clause is measured and left alone.** `line-battle.html`
 
 All six sorts now rank along the line itself, through `_alongLine(units)`. The axis is at right angles
 to the units' average facing: a drawn line's `_lockedFacingAngle`, or for units outside a line the
@@ -1588,6 +1588,26 @@ chose the full fix. As Persia the same attack (4 battles) and frontal attacks (3
 
 *Verified* by `s3-13-pairing-any-angle`, which fails 3 of its 7 checks on the previous version, and by
 scripted battles. Not played by hand. One city size and basic troops only.
+
+**Pass 2 overflow clause: MEASURED 2027-01-01, left alone.** Crowding is real but neither trial fix made
+battles go better overall. Scripted head-on attacks on medium, large and massive cities against the real
+AI, infantry about 2 to 1 in the player's favour, 120 s, basic troops:
+
+- *How common:* about 53% of Greek and 41% of Persian melee units not yet fighting shared a target with at
+  least three others. The worst moment was usually 10-15 units on one enemy, and 33 at a massive city.
+- *The clause is only part of the cause.* Units also crowd when it never runs, because with every enemy
+  melee unit already targeted each spare unit takes its own nearest enemy.
+- *Why it does little harm:* `findUncrowdedTarget` already redirects a unit to a less crowded enemy nearby.
+
+| Version | As Greece: AI infantry health left (6 battles) | As Persia: player infantry health left (4 battles, medium and large) |
+|---|---|---|
+| Today | 16% | 8% |
+| Overflow clause only: extras take their nearest enemy, claimed enemies leave the list | 19% | 10% |
+| Spare units spread evenly (distance + 150 per unit already on that target) | 23% | 15% |
+
+The player kept about 90% as Greece in every version, and the AI about 95% as Persia. Single battles
+varied by up to 19 points, so the gaps are weak evidence. Not tested: capitals, advanced troops, cavalry
+support, or a player who does anything but charge.
 
 The original entry follows.
 
@@ -2803,7 +2823,7 @@ running it:
   has confirmed the AI gets the player's full arrears-and-desertion model, and
   that **temple building stays where it is in the chain** (§2.12).
 - **DONE 2027-01-01 — Marker size on load and shout push** — §2.15, §3.18.
-- **DONE 2027-01-01 — Melee pairing** — §3.13, except its Pass 2 overflow clause.
+- **DONE 2027-01-01 — Melee pairing** — §3.13. Its Pass 2 overflow clause was measured and left alone.
 - **DONE 2026-12-27 — Escaping batch, plus §2.15** — §3.5 (the battle layer has no escaping helper) and §3.10.
 - **DONE 2026-12-27 — AI falls back when outmatched** — §2.17, by a new rule.
 - **DONE 2026-12-27 — Defender losses** — §2.5, §2.6 and §2.16.
