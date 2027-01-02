@@ -472,6 +472,29 @@ function ROAD_CONTACT(id, title, side, player, enemy, checks) {
 }
 
 var SCENARIOS = [
+  Object.assign(MERGE('s3-27-back-to-the-city-it-left', 'An army a short way out marches back when sent to the city it just left',
+    [['Corinth', 3, { lat: 37.955, lon: 23.13 }]],
+    '__move(0, "Corinth"); __tick(); var s = __l()[0]; window.__off = !!s.moving && Math.hypot(s.lat - 37.955, s.lon - 23.13) < 0.05;' +
+    ' __march(0); var e = __l()[0]; window.__end = e.lat + "," + e.lon + " " + !!e.moving;', [
+      { name: 'it sets off from where it stands',  expr: 'window.__off', expect: true },
+      { name: 'and reaches Corinth',               expr: 'window.__end', expect: '37.94,22.93 false' },
+      { name: 'the arrival is announced',          expr: '/Corinth/.test(window.__popup())', expect: true }
+    ]), { covers: ['AUDIT §3.27'] }),
+  {
+    id: 's3-27-beaten-army-retreats', title: 'An army beaten on the road close to its city marches back to it', covers: ['AUDIT §3.27'],
+    session: { playerSide: 'greece', difficulty: 'normal', mapYear: 490, treasury: 100000, taxRate: 8, orbitAngle: 90,
+      armies: [{ cityName: 'Corinth', lat: 37.955, lon: 23.13, uid: 1, troops: { hoplite: 3 }, xp: {} }],
+      enemyArmies: [{ cityName: 'Susa', lat: 37.96, lon: 23.2, uid: 2, faction: 'P', role: 'garrison', troops: { saparabara: 3 }, xp: {}, movePath: null, moveAction: null, moveSegIdx: 0, moveFrac: 0 }],
+      lastBattleResult: 'loss', defenseMode: 1, roadBattle: 1, defensePlayerArmyIdx: 0, attackingEnemyArmyIdx: 0 },
+    local: { seenMapBriefing: true, showCoachMarks: false },
+    url: 'ancient-map.html', waitFor: 'typeof window.tickArmies === "function" && !!JSON.parse(sessionStorage.getItem("armies"))[0].moveDestCityName',
+    setup: 'window.__l = function(){ return JSON.parse(sessionStorage.getItem("armies"))[0]; }; window.__dest = __l().moveDestCityName;' +
+      'for (var k = 0; k < 5000 && __l().moving; k++) window.tickArmies();',
+    checks: [
+      { name: 'it retreats to the nearest city', expr: 'window.__dest', expect: 'Corinth' },
+      { name: 'and gets there',                  expr: '__l().lat + "," + __l().lon', expect: '37.94,22.93' }
+    ]
+  },
   ROAD_CONTACT('s3-12-march-into-parked-army', 'Marching into an enemy army that has stopped starts a road battle', 'greece',
     { movePath: [[20, 20], [20, 60]] }, { lon: 22 }, [
       { name: 'the road battle panel opens',   expr: 'window.__up("road-panel")', expect: true },

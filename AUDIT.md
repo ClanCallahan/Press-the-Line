@@ -2293,14 +2293,30 @@ cosmetic. Any AI army with that much cavalry does the same.
 `known` check in the two `s2-13-*-garrison-deploys` scenarios.
 
 ### 3.27 An army sent back to the city it has just left stops on the road
-**CONFIRMED 2027-01-02 by running it. New, open.** `ancient-map.html`
+**FIXED 2027-01-02.** `ancient-map.html`
+
+A one-point route now starts from where the army stands, so it walks to the city. Guarded by two `s3-27-*`
+scenarios: one sends an army back by hand, the other loses a road battle near Corinth. The previous version
+fails four of their five checks. Also run through the battle page and back, with the result set by script.
+
+The original entry follows.
+
 Anchor: `var pathKeys = findArmyPathKeys(fromKey, toKey);` in `startArmyMoveToCity`
 
 The route starts at the road point nearest the army. When that point is the destination itself, the route has
 one point, `startArmyMoveToCity` still reports success, and `tickArmyMovement` stops any route shorter than
 two points. The army stays on the road but carries the city's name. Seen after losing a road battle a short way
 out of Corinth: the army should retreat to Corinth and does not move. Same on the version before §3.12 was
-fixed. From the code, an ordinary order back to that city should fail the same way; not run.
+fixed. An ordinary order back to that city failed the same way.
+
+### 3.28 An army given new orders mid-road jumps to the nearest road point
+**CONFIRMED 2027-01-02 by running it. New, open.** `ancient-map.html`
+Anchor: `var waypoints = keysToWaypoints(pathKeys);` in `startArmyMoveToCity`
+
+Routes start at the nearest road point, not at the army. With two or more points, the first step of the march
+puts the army at that first point. Measured: an army 0.2 degrees of longitude out of Corinth, ordered to Athens,
+was back beside Corinth one step later. `routeMergeMarch`, `aiMarch` and the reroute after a lost city
+already start from where the army stands. Retreats use the same function, so they can jump too.
 
 ### 4.11 Three dead members of the tutorial's cross-block interface
 **CONFIRMED by occurrence count 2026-12-26 (axis 5). New.**
@@ -2848,6 +2864,7 @@ running it:
   panel and the AI's treasury and army size over several year ticks. The owner
   has confirmed the AI gets the player's full arrears-and-desertion model, and
   that **temple building stays where it is in the chain** (§2.12).
+- **DONE 2027-01-02 — Stuck retreats** — §3.27. Found §3.28 on the way.
 - **DONE 2027-01-02 — Road contact with stopped armies** — §3.12. Found §3.27 on the way.
 - **DONE 2027-01-01 — Marker size on load and shout push** — §2.15, §3.18.
 - **DONE 2027-01-01 — Melee pairing** — §3.13. Its Pass 2 overflow clause was measured and left alone.
