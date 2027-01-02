@@ -2292,7 +2292,7 @@ cosmetic. Any AI army with that much cavalry does the same.
 *Fix shape:* place the wing by its inner end rather than its centre. Tracked by the
 `known` check in the two `s2-13-*-garrison-deploys` scenarios.
 
-### 3.28 An army sent back to the city it has just left stops on the road
+### 3.27 An army sent back to the city it has just left stops on the road
 **CONFIRMED 2027-01-02 by running it. New, open.** `ancient-map.html`
 Anchor: `var pathKeys = findArmyPathKeys(fromKey, toKey);` in `startArmyMoveToCity`
 
@@ -2848,7 +2848,7 @@ running it:
   panel and the AI's treasury and army size over several year ticks. The owner
   has confirmed the AI gets the player's full arrears-and-desertion model, and
   that **temple building stays where it is in the chain** (§2.12).
-- **DONE 2027-01-02 — Road contact with stopped armies** — §3.12. Found §3.28 on the way.
+- **DONE 2027-01-02 — Road contact with stopped armies** — §3.12. Found §3.27 on the way.
 - **DONE 2027-01-01 — Marker size on load and shout push** — §2.15, §3.18.
 - **DONE 2027-01-01 — Melee pairing** — §3.13. Its Pass 2 overflow clause was measured and left alone.
 - **DONE 2026-12-27 — Escaping batch, plus §2.15** — §3.5 (the battle layer has no escaping helper) and §3.10.
