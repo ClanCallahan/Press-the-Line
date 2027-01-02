@@ -409,6 +409,7 @@ fields added by the tick system (`moving`, `moveWpIdx`, `moveSegProg`, …).
 `troops` and `xp` are keyed by unit subtype (`hoplite`, `saparabara`, …).
 Track an army across time by `uid` (`ensureArmyUid`, `indexByUid`), never by its position in
 `armies`: every merge, loss or disband shifts the positions (`AUDIT.md` §2.8).
+A road battle starts when either army marches at the other, even if the other has stopped (`marchesAt`).
 Armies merge only where they meet; a merge march follows its target until then.
 
 `lostCities` carries a **schema migration**: older saves hold an array of names,

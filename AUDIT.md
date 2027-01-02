@@ -1538,7 +1538,23 @@ silently, and the filter will not complain. Making a missing id dead-eligible
 costs one clause.
 
 ### 3.12 `paMoving` is dead, so the player cannot initiate contact with a halted army
-**CONFIRMED, severely narrowed on 2026-12-24.** `ancient-map.html`
+**FIXED 2027-01-02.** `ancient-map.html`
+
+Marching into an enemy army that has stopped on a road now starts a road battle. `checkArmyContact`
+asks `marchesAt(pa, ea)`: the player army is moving and its next road point lies toward the enemy.
+Marching away does not count, so a beaten army can leave the field. Nothing changes on top of a city.
+
+*Not rare, as this entry assumed.* In five simulated 20-year campaigns as Greece, Persian armies parked at
+road junctions in every one: 9-22% of Persian army time, some in one place for over 10 years, up to
+about 150 units. None in two campaigns as Persia. The simulated player did nothing and battles were skipped.
+Most had been sent to "the front"; whether a junction should count as the front is not settled.
+
+*Verified* by the `s3-12-*` scenarios; the previous version fails all three checks of the first. Also by a full
+trip to the battle page and back, won and lost, with the result set by script. Not played by hand.
+
+The original entry follows. `startArmyMove` and the `moveAction` path are still dead code for the player.
+
+**CONFIRMED, severely narrowed on 2026-12-24.**
 Anchors: `paMoving` (**2 matches**) and `function startArmyMove(armyIdx`
 (**1 match** — definition, no callers)
 
@@ -2276,6 +2292,16 @@ cosmetic. Any AI army with that much cavalry does the same.
 *Fix shape:* place the wing by its inner end rather than its centre. Tracked by the
 `known` check in the two `s2-13-*-garrison-deploys` scenarios.
 
+### 3.27 An army sent back to the city it has just left stops on the road
+**CONFIRMED 2027-01-02 by running it. New, open.** `ancient-map.html`
+Anchor: `var pathKeys = findArmyPathKeys(fromKey, toKey);` in `startArmyMoveToCity`
+
+The route starts at the road point nearest the army. When that point is the destination itself, the route has
+one point, `startArmyMoveToCity` still reports success, and `tickArmyMovement` stops any route shorter than
+two points. The army stays on the road but carries the city's name. Seen after losing a road battle a short way
+out of Corinth: the army should retreat to Corinth and does not move. Same on the version before §3.12 was
+fixed. From the code, an ordinary order back to that city should fail the same way; not run.
+
 ### 4.11 Three dead members of the tutorial's cross-block interface
 **CONFIRMED by occurrence count 2026-12-26 (axis 5). New.**
 `line-battle.html`, `ancient-map.html`
@@ -2822,6 +2848,7 @@ running it:
   panel and the AI's treasury and army size over several year ticks. The owner
   has confirmed the AI gets the player's full arrears-and-desertion model, and
   that **temple building stays where it is in the chain** (§2.12).
+- **DONE 2027-01-02 — Road contact with stopped armies** — §3.12. Found §3.27 on the way.
 - **DONE 2027-01-01 — Marker size on load and shout push** — §2.15, §3.18.
 - **DONE 2027-01-01 — Melee pairing** — §3.13. Its Pass 2 overflow clause was measured and left alone.
 - **DONE 2026-12-27 — Escaping batch, plus §2.15** — §3.5 (the battle layer has no escaping helper) and §3.10.

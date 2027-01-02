@@ -5539,6 +5539,15 @@ function troopIconSVG(sub, px) {
       + '&city=' + encodeURIComponent(cityName) + '&defenseMode=1&roadBattle=1&dryField=1';
   }
 
+  // A player army starts a road battle by marching at the enemy, even one that has
+  // stopped. Marching away does not count, so a beaten army can retreat from the field.
+  function marchesAt(pa, ea) {
+    var next = pa.moving && pa.movePath && pa.movePath[(pa.moveWpIdx || 0) + 1];
+    if (!next) return false;
+    var cos = Math.cos(pa.lat * Math.PI / 180);
+    return (next[0] - pa.lat) * (ea.lat - pa.lat) + (next[1] - pa.lon) * (ea.lon - pa.lon) * cos * cos > 0;
+  }
+
   function checkArmyContact() {
     if (_roadBattleLaunching) return;
     if (!window.isTimeRunning || !window.isTimeRunning() || window._zoomFreeze) return;
@@ -5547,12 +5556,11 @@ function troopIconSVG(sub, px) {
     for (var pi = 0; pi < armies.length; pi++) {
       var pa = armies[pi];
       if (!pa || troopsTotal(pa.troops) === 0) continue;
-      var paMoving = !!(pa.moveAction && pa.movePath);
       for (var ei = 0; ei < enemyArmies.length; ei++) {
         var ea = enemyArmies[ei];
         if (!ea || troopsTotal(ea.troops) === 0) continue;
         var eaMoving = !!(ea.moveAction && ea.movePath);
-        if (!paMoving && !eaMoving) continue;   // at least one must be marching
+        if (!eaMoving && !marchesAt(pa, ea)) continue;   // at least one must be marching
         // Leave enemy strike forces that have essentially arrived at their
         // target city to the siege flow (triggerEnemyAttack owns those).
         if (ea.strikeTarget) {
