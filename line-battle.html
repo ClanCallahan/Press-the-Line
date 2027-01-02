@@ -13026,6 +13026,7 @@ function _healTroop(s, amt) {
 
 // Slide pushed troops back at SHOUT_PUSH_SPEED. Called from update() after
 // movement so the push layers on top of normal motion. dt in seconds.
+// Blocked ground stops the push, or it slides along the edge, as in moveUnit.
 function _applyShoutPushes(dt) {
   const step = SHOUT_PUSH_SPEED * dt;
   for (let i = 0; i < soldiers.length; i++) {
@@ -13033,8 +13034,11 @@ function _applyShoutPushes(dt) {
     if (!s.alive || !s.container?.active) continue;
     if (!s._pushRemaining || s._pushRemaining <= 0) continue;
     const move = Math.min(step, s._pushRemaining);
-    s.container.x += (s._pushDirX || 0) * move;
-    s.container.y += (s._pushDirY || 0) * move;
+    const sx = s.container.x, sy = s.container.y;
+    const nx = sx + (s._pushDirX || 0) * move, ny = sy + (s._pushDirY || 0) * move;
+    if      (!isBlocked(nx, ny)) { s.container.x = nx; s.container.y = ny; }
+    else if (!isBlocked(nx, sy)) { s.container.x = nx; }
+    else if (!isBlocked(sx, ny)) { s.container.y = ny; }
     s._pushRemaining -= move;
   }
 }

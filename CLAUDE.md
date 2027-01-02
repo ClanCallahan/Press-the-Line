@@ -605,9 +605,10 @@ a real invariant in the code, not a design note.
 - **Two damage paths bypass `applyDamage` entirely.** `_applyBoltDamage`
   (lightning) and the shout push code sidestep the 13-stage pipeline — bolt kills
   are credited to the casting general's `_formationKills`, like that general's melee
-  kills (a "General" row in the results; generals have no XP). `_applyShoutPushes` also bypasses `moveUnit`, so it
-  skips `isBlocked` — which **is** the field clamp, bundled with `inCityStrip`,
-  `geoBlockedAt` and `geoImpassableWaterAt`, so one skipped call drops all four.
+  kills (a "General" row in the results; generals have no XP). `_applyShoutPushes` also bypasses `moveUnit`
+  and its separation pass, so it makes its own `isBlocked` check (fixed 2027-01-01). Any new
+  position write needs one: `isBlocked` is the field clamp, the city strip, blocked terrain
+  and deep water in one call.
   The bolt path also ignores **armor**, by owner decision (2026-12-28), making `boltFromAbove` 2.5× stronger
   against a hoplite and 4× against an Alexandrian than its nominal 20 damage.
   `AUDIT.md` §2.19 and §3.18.
