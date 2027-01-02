@@ -1559,6 +1559,32 @@ the player side.
 ---
 
 ### 3.13 Melee pairing ranks by world Y while the correct lateral axis is maintained and never used
+**FIXED 2027-01-01 (pairing order); the Pass 2 overflow clause below is still open.** `line-battle.html`
+
+All six sorts now rank along the line itself, through `_alongLine(units)`. The axis is at right angles
+to the units' average facing: a drawn line's `_lockedFacingAngle`, or for units outside a line the
+direction to their nearest enemy. Team B's facing is reversed so that both sides rank the same way.
+
+*Measured first.* The harm was real but narrow. With 10 hoplites against 10 sparabara for 60 s, tidy
+lines paired perfectly up to 85 degrees from the usual left-to-right layout. Lines meeting straight up
+or down the field did not:
+
+| Lines meet | Crossing paths | Time fighting | Enemy health left |
+|---|---|---|---|
+| Left to right, before and after | 0% | 91% | 8% |
+| Straight up and down, before (3 runs) | 44-47% | 62-69% | 31-34% |
+| Straight up and down, after (3 runs) | 0% | 91% | 7% |
+
+*Side effect, accepted by the owner:* attacking the end of the AI's line from above is weaker, because
+that line recovers better. Over 9 trial battles as Greece the player kept 86% (was 90%) and the AI 43%
+(was 36%). A narrower version, used only when two lines face each other, left the AI at 38%; the owner
+chose the full fix. As Persia the same attack (4 battles) and frontal attacks (3 battles) did not change.
+
+*Verified* by `s3-13-pairing-any-angle`, which fails 3 of its 7 checks on the previous version, and by
+scripted battles. Not played by hand. One city size and basic troops only.
+
+The original entry follows.
+
 **CONFIRMED 2026-12-25.** `line-battle.html`
 Anchors: `a.container.y - b.container.y` (**6 matches** — the whole pairing
 model) and `chain._latX = -Math.sin(fa); chain._latY = Math.cos(fa);`
@@ -2765,6 +2791,7 @@ running it:
   panel and the AI's treasury and army size over several year ticks. The owner
   has confirmed the AI gets the player's full arrears-and-desertion model, and
   that **temple building stays where it is in the chain** (§2.12).
+- **DONE 2027-01-01 — Melee pairing** — §3.13, except its Pass 2 overflow clause.
 - **DONE 2026-12-27 — Escaping batch, plus §2.15** — §3.5 (the battle layer has no escaping helper) and §3.10.
 - **DONE 2026-12-27 — AI falls back when outmatched** — §2.17, by a new rule.
 - **DONE 2026-12-27 — Defender losses** — §2.5, §2.6 and §2.16.

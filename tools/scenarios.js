@@ -1851,6 +1851,40 @@ var SCENARIOS = [
       { name: 'at 144',                                      expr: 'window.__r[144]', expect: '12 in 6 s' },
       { name: 'it does not think while the tutorial pauses the battle', expr: 'window.__frozen', expect: 0 }
     ]
+  },
+
+  /* 3.13: two lines facing each other, with the whole field turned to each angle. Each unit should be
+     paired with the one opposite; positions wobble a little, as real lines do. */
+  {
+    id: 's3-13-pairing-any-angle', title: 'Facing melee lines pair up cleanly at every angle', covers: ['AUDIT §3.13'],
+    session: { playerSide: 'greece', armyTroops: { hoplite: 6 }, enemyTroops: { saparabara: 6 } },
+    local: { seenBattleBriefing: true, showCoachMarks: false },
+    url: 'line-battle.html?from=map&roadBattle=1&defenseMode=1&dryField=1&mapType=small&city=Sardis', waitFor: LAUNCH_AND_DEPLOY,
+    setup:
+      'tickEnemyAI = function(){}; applyDamage = function(){}; skirmishOrderA = false; skirmishB = false;' +
+      'var of = function(t){ return soldiers.filter(function(s){ return s.team === t && s.kind === "melee"; }); }, A = of("A"), B = of("B"); window.__n = A.length + "v" + B.length;' +
+      'var wob = [3, -4, 1, 4, -2, -3], gens = soldiers.filter(function(s){ return s.kind === "general"; });' +
+      'var lay = function(deg, groups){ var r = deg * Math.PI / 180, fx = Math.cos(r), fy = Math.sin(r);' +
+      '  [[A, -1], [B, 1]].forEach(function(p){ p[0].forEach(function(s, i){ var t = (i - 2.5) * FORM_SPACING, d = p[1] * 200 + wob[(i + (p[1] > 0 ? 2 : 0)) % 6];' +
+      '    s.container.x = 2000 + fx * d - fy * t; s.container.y = 1500 + fy * d + fx * t; if (s.lineChain) _detachFromLine(s); s._orderOverride = null; s._cachedNearest = null; }); });' +
+      '  gens.forEach(function(g){ var k = g.team === "A" ? -700 : 700; g.container.x = 2000 + fx * k; g.container.y = 1500 + fy * k; });' +
+      '  groups.forEach(function(g){ assignFormationOffsets(g); g._lockedFacingAngle = g[0].team === "A" ? r : r + Math.PI; }); };' +
+      'var right = function(){ var n = 0; A.forEach(function(s, i){ if (s._meleePairTarget === B[i]) n++; if (B[i]._meleePairTarget === s) n++; }); return n; };' +
+      'window.__r = {}; [0, 45, 90, -90].forEach(function(d){ lay(d, [A.slice(), B.slice()]); assignMeleeTargets(); var one = right();' +
+      '  lay(d, [A.slice(0, 3), A.slice(3), B.slice()]); assignMeleeTargets(); var n = 0; A.forEach(function(s, i){ if (s._meleePairTarget === B[i]) n++; });' +
+      '  window.__r[d] = one + " of 12, " + n + " of 6"; });' +
+      'lay(90, [A.slice(), B.slice()]); globalOrder = enemyOrder = "charge"; var last = new Map(), sw = 0, met = 0;' +
+      'for (var f = 0; f < 240; f++) { globalOrder = enemyOrder = "charge"; gameScene.sys.step(window.__t += 16.7, 16.7); A.concat(B).forEach(function(s){ if (s.isEngaged) { met = 1; return; } var t = s._meleePairTarget; if (last.has(s) && last.get(s) !== t) sw++; last.set(s, t); }); }' +
+      'window.__sw = sw; window.__met = met;',
+    checks: [
+      { name: 'six units a side',                            expr: 'window.__n', expect: '6v6' },
+      { name: 'left to right: one line, then two lines against one', expr: 'window.__r[0]', expect: '12 of 12, 6 of 6' },
+      { name: 'turned 45 degrees',                           expr: 'window.__r[45]', expect: '12 of 12, 6 of 6' },
+      { name: 'the enemy straight below',                    expr: 'window.__r[90]', expect: '12 of 12, 6 of 6' },
+      { name: 'the enemy straight above',                    expr: 'window.__r[-90]', expect: '12 of 12, 6 of 6' },
+      { name: 'marching at an enemy straight below, they keep their targets', expr: 'window.__sw', expect: 0 },
+      { name: 'and the lines met',                           expr: 'window.__met', expect: 1 }
+    ]
   }
 ];
 
